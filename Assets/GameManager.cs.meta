@@ -1,2 +1,14 @@
 fileFormatVersion: 2
 guid: 1ea644bad8c203f4889c8d06cced8e06
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - tile: {instanceID: 0}
+  - player: {fileID: 8388579379998411178, guid: 93d6f4a4fa80c0e4aa513a5135c381a1, type: 3}
+  - trianglePrefab: {fileID: 7127991281821780041, guid: 777f5b406ca80ec478c0baac6d9b32ea, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

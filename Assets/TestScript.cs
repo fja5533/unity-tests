@@ -1,39 +1,68 @@
-using System;
+
 using UnityEngine;
 
 public class TestScript : MonoBehaviour
 {
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
+    public float lat = 43.1140f;
+    public float lng = -77.5689f;
+
+    public float movementMeters = 100f;
+
+    public bool moved;
+    public Vector2 lastmove;
+
+    private const float EarthRadiusMeters = 6371008.8f;
+
     void Start()
     {
         gameObject.name = "Mr. Unlimited";
     }
 
-    // public float lat = 43.1140f;
-    public float lat = 0f;
-    public float lng = -77.5689f;
-    public bool moved = false;
-    public Vector2 lastmove;
     void FixedUpdate()
     {
-        Vector2 previous = new Vector2(lng, lat);
-        if(Input.GetKey(KeyCode.W)) {
-            lat += (float)0.0005;
+        float north = 0f;
+        float east = 0f;
+
+        if (Input.GetKey(KeyCode.W))
+            north += movementMeters;
+
+        if (Input.GetKey(KeyCode.S))
+            north -= movementMeters;
+
+        if (Input.GetKey(KeyCode.D))
+            east += movementMeters;
+
+        if (Input.GetKey(KeyCode.A))
+            east -= movementMeters;
+
+        if (north == 0 && east == 0)
+        {
+            moved = false;
+            return;
         }
-        if(Input.GetKey(KeyCode.S)) {
-            lat -= (float)0.0005;
+
+        float previousLat = lat;
+        float previousLng = lng;
+
+        double latRadians = lat * Mathf.Deg2Rad;
+
+        lat += north / EarthRadiusMeters * Mathf.Rad2Deg;
+
+        float longitudeScale =
+            Mathf.Cos((float)(latRadians));
+
+        if (Mathf.Abs(longitudeScale) > 0.000001f)
+        {
+            lng += east /
+                (EarthRadiusMeters * longitudeScale) *
+                Mathf.Rad2Deg;
         }
-        if(Input.GetKey(KeyCode.D)) {
-            lng += (float)0.0005;
-        }
-        if(Input.GetKey(KeyCode.A)) {
-            lng -= (float)0.0005;
-        }
-        Vector2 after = new Vector2(lng, lat);
-        if((after-previous).sqrMagnitude > 0) {
-            moved = true;
-            lastmove = after-previous;
-        }
-        gameObject.transform.position = new Vector2(lng*100, lat*100);
+
+        lastmove = new Vector2(
+            lat - previousLat,
+            lng - previousLng
+        );
+
+        moved = true;
     }
 }

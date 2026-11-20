@@ -1,7 +1,5 @@
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
-using System;
 
 public class GameManager : MonoBehaviour {
     private static GameManager _instance;
@@ -13,192 +11,248 @@ public class GameManager : MonoBehaviour {
             return _instance;
         }
     }
-    void Awake() {
-        if(_instance) {
+    void Awake()
+    {
+        if (_instance != null && _instance != this)
+        {
             Destroy(gameObject);
+            return;
         }
-        else {
-            _instance = this;
-        }
-        DontDestroyOnLoad(this);
-    }
 
-    public GameObject tile;
+        _instance = this;
+        DontDestroyOnLoad(gameObject);
+    }
 
     public GameObject player;
 
-    public Vector2 tile_Coords;
+    GeodesicGrid grid;
 
-    private int buffer = 1;
-    private float tileSize = 1;
+    public GameObject trianglePrefab;
 
-    private int zoom = 12;
+    public GameObject playerMarker;
 
-    public int ViewDistance = 6;
+    private readonly Dictionary<long, GameObject> renderedTriangles = new();
 
-    private List<GameObject> chunks = new List<GameObject>();
-    Dictionary<Vector2, GameObject> chunkAddresses = new Dictionary<Vector2, GameObject>();
+    private const float MapScale = 0.001f;
 
-    private void GenerateGrid() {
-        Color niceRed = new Color(255f/255,121f/255,86f/255, 1f);
-        Color niceGreen = new Color(156f/255,255f/255,100f/255, 1f);
-        Color niceBlue = new Color(124f/255,197f/255,255f/255, 1f);
-        List<Color> colors = new List<Color>
+    private readonly Dictionary<long, GeoTriangle> triangleCache = new();
+
+    private Vector3 mapEast;
+    private Vector3 mapNorth;
+    private Vector3 mapOrigin;
+    private bool mapBasisInitialized;
+
+    private GeoTriangle GetCachedTriangle(long id)
+    {
+        if (!triangleCache.TryGetValue(id, out var triangle))
         {
-            niceBlue,
-            niceGreen,
-            niceRed
-        };
-
-        for(int row = (int)player.transform.position.y; row < (int)player.transform.position.y+buffer; row++) {
-            for(int col = (int)player.transform.position.x; col < (int)player.transform.position.x+buffer; col++) {
-                GameObject currentTile = Instantiate(tile, transform);
-                float posX = col * tileSize - buffer/2;
-                float posY = row * tileSize - buffer/2;
-                currentTile.transform.position = new Vector2(posX, posY);
-                SpriteRenderer m_SpriteRenderer = currentTile.GetComponent<SpriteRenderer>();
-                m_SpriteRenderer.color = colors[UnityEngine.Random.Range(0,3)];
-                chunkAddresses[currentTile.transform.position] = currentTile;
-                chunks.Add(currentTile);
-            }
+            triangle = grid.GetTriangle(id);
+            triangleCache[id] = triangle;
         }
+
+        return triangle;
     }
 
-    private void GenerateGridReal() {
-        Color niceRed = new Color(255f/255,121f/255,86f/255, 1f);
-        Color niceGreen = new Color(156f/255,255f/255,100f/255, 1f);
-        Color niceBlue = new Color(124f/255,197f/255,255f/255, 1f);
-        List<Color> colors = new List<Color>
-        {
-            niceBlue,
-            niceGreen,
-            niceRed
-        };
-        
-        Vector2 playerPoint = convertGPSToPosition(player.transform.position.x/100, player.transform.position.y/100);
-        tile_Coords = playerPoint;
-        float scaleX = Math.Abs(Math.Abs(convertPositionToGPS((int)playerPoint.x, (int)playerPoint.y).x)-Math.Abs(convertPositionToGPS((int)playerPoint.x+1, (int)playerPoint.y).x));
-        float scaleY = (float)Math.Abs(Math.Abs(convertPositionToGPS((int)playerPoint.x, (int)playerPoint.y).y)-Math.Abs(convertPositionToGPS((int)playerPoint.x, (int)playerPoint.y+1).y));
-        for(int row = (int)playerPoint.y; row < (int)playerPoint.y+buffer; row++) {
-            for(int col = (int)playerPoint.x; col < (int)playerPoint.x+buffer; col++) {
-                if(!chunkAddresses.ContainsKey(new Vector2(col, row))) {
-                    GameObject currentTile = Instantiate(tile, transform);
-                    TextureLoad textureLoader = currentTile.GetComponent<TextureLoad>();
-                    textureLoader.zoom = zoom;
-                    textureLoader.x = col;
-                    textureLoader.y = row;
-                    Vector2 gpsPoint = convertPositionToGPS(col, row);
-                    SpriteRenderer m_SpriteRenderer = currentTile.GetComponent<SpriteRenderer>();
-                    currentTile.transform.position = new Vector2(gpsPoint.x+scaleX/2, gpsPoint.y-scaleY/2);
-                    currentTile.transform.localScale = new Vector3(scaleX, scaleY, 1);
-                    textureLoader.scaleX = scaleX;
-                    textureLoader.scaleY = scaleY;
-                    Debug.Log("scale" + scaleX);
-                    m_SpriteRenderer.color = colors[UnityEngine.Random.Range(0,3)];
-                    chunkAddresses[new Vector2(col,row)] = currentTile;
-                    chunks.Add(currentTile);
-                }
-            }
-        }
-    }
+    private void InitializeMapBasis(
+    double latitude,
+    double longitude)
+{
+    GeoProjection.GetBasis(
+        latitude,
+        longitude,
+        out mapOrigin,
+        out mapEast,
+        out mapNorth
+    );
 
-    Vector2 convertGPSToPosition(double lng,  double lat) {
-        int x = (int)Math.Floor((lng + 180.0) / 360.0 * (1 << zoom));
-        var latRad = lat / 180 * Math.PI;
-        int y =  (int)Math.Floor((1 - Math.Log(Math.Tan(latRad) + 1 / Math.Cos(latRad)) / Math.PI) / 2 * (1 << zoom));
-        return new Vector2(x,y);
-    }
+    mapBasisInitialized = true;
+}
 
-    Vector2 convertPositionToGPS(int x,  int y) {
-        float lng = (float)(x / (double)(1 << zoom) * 360.0 - 180);
-        double n = Math.PI - (2.0 * Math.PI * y / Math.Pow(2.0, zoom));
-        float lat = (float)(180.0 / Math.PI * Math.Atan(Math.Sinh(n)));
-        return new Vector2(lng*100,lat*100);
-    }
-
-    int long2tilex(double lon, int z)
+    
+    private void RenderTriangle(
+        GeoTriangle triangle,
+        Vector3 origin,
+        Vector3 east,
+        Vector3 north,
+        bool isCurrent)
     {
-    return (int)Math.Floor((lon + 180.0) / 360.0 * (1 << z));
-    }
-
-    int lat2tiley(double lat, int z)
+         if (trianglePrefab == null)
     {
-        var latRad = lat / 180 * Math.PI;
-        return (int)Math.Floor((1 - Math.Log(Math.Tan(latRad) + 1 / Math.Cos(latRad)) / Math.PI) / 2 * (1 << z));
+        Debug.LogError("Triangle Prefab has not been assigned!");
+        return;
     }
+        Vector2 a = GeoProjection.Project(
+            triangle.A, origin, east, north, MapScale);
 
-    double tilex2long(int x, int z)
-    {
-        return x / (double)(1 << z) * 360.0 - 180;
-    }
+        Vector2 b = GeoProjection.Project(
+            triangle.B, origin, east, north, MapScale);
 
-    double tiley2lat(int y, int z)
-    {
-        double n = Math.PI - 2.0 * Math.PI * y / (1 << z);
-        return 180.0 / Math.PI * Math.Atan(0.5 * (Math.Exp(n) - Math.Exp(-n)));
-    }
+        Vector2 c = GeoProjection.Project(
+            triangle.C, origin, east, north, MapScale);
 
-    double currentTileSize(double lat, int zoom) {
-        double resolution = 156543.03 * Math.Cos(lat) / (2 ^ zoom);
-        return resolution;
-    }
+        GameObject obj = Instantiate(trianglePrefab);
+        obj.transform.position = Vector3.zero;
 
-    void PruneChunks() {
-        List<GameObject> markedForDeletion = new List<GameObject>();
+        TriangleRenderer renderer =
+            obj.GetComponent<TriangleRenderer>();
 
-        foreach(GameObject chunk in chunks) {
-            float distanceFromCenter = Vector3.Distance(player.transform.position, chunk.transform.position);
-            if(distanceFromCenter > ViewDistance) {
-                markedForDeletion.Add(chunk);
-                chunkAddresses.Remove(convertGPSToPosition(chunk.transform.position.x/100, chunk.transform.position.y/100));
-                Destroy(chunk);
-            }
-        }
-        chunks = chunks.Except(markedForDeletion).ToList<GameObject>();
-    }
+        renderer.Initialize(
+            a, b, c,
+            isCurrent ? Color.yellow : Color.gray
+        );
 
-    void loadChunks() {
-        Color niceRed = new Color(255f/255,121f/255,86f/255, 1f);
-        Color niceGreen = new Color(156f/255,255f/255,100f/255, 1f);
-        Color niceBlue = new Color(124f/255,197f/255,255f/255, 1f);
-        List<Color> colors = new List<Color>
-        {
-            niceBlue,
-            niceGreen,
-            niceRed
-        };
-         for(int row = (int)player.transform.position.y; row < (int)player.transform.position.y+buffer; row++) {
-            for(int col = (int)player.transform.position.x; col < (int)player.transform.position.x+buffer; col++) {
-                float posX = col * tileSize - buffer/2;
-                float posY = row * tileSize - buffer/2;
-                if(!chunkAddresses.ContainsKey(new Vector2(posX, posY))) {
-                    GameObject currentTile = Instantiate(tile, transform);
-                    SpriteRenderer m_SpriteRenderer = currentTile.GetComponent<SpriteRenderer>();
-                    float half = m_SpriteRenderer.bounds.size.x/2;
-                    currentTile.transform.position = new Vector2(posX+half, posY-half);
-                    m_SpriteRenderer.color = colors[UnityEngine.Random.Range(0,3)];
-                    chunkAddresses[new Vector2(posX, posY)] = currentTile;
-                    chunks.Add(currentTile);
-                }
-            }
-         }
+        renderedTriangles[triangle.Id] = obj;
     }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
     {
-        // GenerateGridReal();
+        float t = (1f + Mathf.Sqrt(5f)) / 2f;
+
+        Vector3[] vertices =
+        {
+            new(-1,  t,  0),
+            new( 1,  t,  0),
+            new(-1, -t,  0),
+            new( 1, -t,  0),
+
+            new( 0, -1,  t),
+            new( 0,  1,  t),
+            new( 0, -1, -t),
+            new( 0,  1, -t),
+
+            new( t,  0, -1),
+            new( t,  0,  1),
+            new(-t,  0, -1),
+            new(-t,  0,  1)
+        };
+
+        for (int i = 0; i < vertices.Length; i++)
+            vertices[i] = vertices[i].normalized;
+
+        grid = new GeodesicGrid(vertices, GetIcosahedronFaces(), 10);
     }
+
+    private void ClearRenderedTriangles()
+{
+    foreach (GameObject obj in renderedTriangles.Values)
+    {
+        Destroy(obj);
+    }
+
+    renderedTriangles.Clear();
+}
+
+    private void RenderNeighborhood(
+    GeoTriangle triangle,
+    double latitude,
+    double longitude)
+{
+    ClearRenderedTriangles();
+
+    if (!mapBasisInitialized)
+    {
+        InitializeMapBasis(latitude, longitude);
+    }
+
+    RenderTriangle(
+        triangle,
+        mapOrigin,
+        mapEast,
+        mapNorth,
+        true
+    );
+
+    long[] neighbors =
+    {
+        triangle.NeighborA,
+        triangle.NeighborB,
+        triangle.NeighborC
+    };
+
+    foreach (long id in neighbors)
+    {
+        GeoTriangle neighbor = GetCachedTriangle(id);
+
+        RenderTriangle(
+            neighbor,
+            mapOrigin,
+            mapEast,
+            mapNorth,
+            false
+        );
+    }
+    Vector2 markerPosition = GeoProjection.ProjectGps(
+    latitude,
+    longitude,
+    mapOrigin,
+    mapEast,
+    mapNorth,
+    MapScale
+);
+
+playerMarker.transform.position = new Vector3(
+    markerPosition.x,
+    markerPosition.y,
+    -1f
+);
+}
 
     // Update is called once per frame
     void Update()
     {
-        if(player.transform.hasChanged) {
-            // loadChunks();
-            GenerateGridReal();
-            PruneChunks();
-            //Debug.Log(convertGPSToPosition(player.transform.position.x/100, player.transform.position.y/100));
-            player.transform.hasChanged = false;
-        }
+        TestScript gps = player.GetComponent<TestScript>();
+
+
+            long triangleId = grid.FindTriangle(
+                gps.lat,
+                gps.lng
+            );
+
+            GeoTriangle triangle = GetCachedTriangle(triangleId);
+
+            Debug.Log($"Current triangle: {triangle.Id}");
+            Debug.Log($"Neighbor A: {triangle.NeighborA}");
+            Debug.Log($"Neighbor B: {triangle.NeighborB}");
+            Debug.Log($"Neighbor C: {triangle.NeighborC}");
+            
+    
+            RenderNeighborhood(
+                triangle,
+                gps.lat,
+                gps.lng);
+    }
+    private int[,] GetIcosahedronFaces()
+    {
+        return new int[,]
+        {
+            // 5 faces around vertex 0
+            { 0, 11, 5 },
+            { 0, 5, 1 },
+            { 0, 1, 7 },
+            { 0, 7, 10 },
+            { 0, 10, 11 },
+
+            // 5 adjacent faces
+            { 1, 5, 9 },
+            { 5, 11, 4 },
+            { 11, 10, 2 },
+            { 10, 7, 6 },
+            { 7, 1, 8 },
+
+            // 5 faces around vertex 3
+            { 3, 9, 4 },
+            { 3, 4, 2 },
+            { 3, 2, 6 },
+            { 3, 6, 8 },
+            { 3, 8, 9 },
+
+            // 5 adjacent faces
+            { 4, 9, 5 },
+            { 2, 4, 11 },
+            { 6, 2, 10 },
+            { 8, 6, 7 },
+            { 9, 8, 1 }
+        };
     }
 }
