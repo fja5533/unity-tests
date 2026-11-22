@@ -90,6 +90,16 @@ public class GameManager : MonoBehaviour {
         Vector2 c = GeoProjection.Project(
             triangle.C, origin, east, north, MapScale);
 
+        if (float.IsNaN(a.x) || float.IsNaN(a.y) ||
+            float.IsNaN(b.x) || float.IsNaN(b.y) ||
+            float.IsNaN(c.x) || float.IsNaN(c.y) ||
+            float.IsInfinity(a.x) || float.IsInfinity(a.y) ||
+            float.IsInfinity(b.x) || float.IsInfinity(b.y) ||
+            float.IsInfinity(c.x) || float.IsInfinity(c.y))
+        {
+            return;
+        }
+
         GameObject obj = Instantiate(trianglePrefab);
         obj.transform.position = Vector3.zero;
 
@@ -203,10 +213,17 @@ playerMarker.transform.position = new Vector3(
     {
         TestScript gps = player.GetComponent<TestScript>();
 
+            if (!mapBasisInitialized)
+            {
+                InitializeMapBasis(gps.lat, gps.lng);
+            }
 
             long triangleId = grid.FindTriangle(
                 gps.lat,
-                gps.lng
+                gps.lng,
+                mapOrigin,
+                mapEast,
+                mapNorth
             );
 
             GeoTriangle triangle = GetCachedTriangle(triangleId);

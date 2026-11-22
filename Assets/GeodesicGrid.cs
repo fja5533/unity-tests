@@ -195,6 +195,8 @@ private void BuildFace(
     Vector3 b = baseVertices[baseFaces[face, 1]];
     Vector3 c = baseVertices[baseFaces[face, 2]];
 
+    float radius = baseVertices[baseFaces[face, 0]].magnitude;
+
     int[,] vertexIds = new int[Frequency + 1, Frequency + 1];
 
     for (int i = 0; i <= Frequency; i++)
@@ -376,6 +378,104 @@ private void BuildFace(
         }
 
         return -1;
+    }
+
+    public long FindTriangle(
+        double latitude,
+        double longitude,
+        Vector3 origin,
+        Vector3 east,
+        Vector3 north)
+    {
+        Vector3 point = ToDirection(latitude, longitude) *
+            baseVertices[0].magnitude;
+
+        Vector2 projectedPoint = Project(
+            point,
+            origin,
+            east,
+            north);
+
+        if (float.IsNaN(projectedPoint.x) ||
+            float.IsNaN(projectedPoint.y))
+        {
+            return -1;
+        }
+
+        foreach (var triangleEntry in triangles)
+        {
+            GeoTriangle triangle = triangleEntry.Value;
+
+            Vector2 a = Project(triangle.A, origin, east, north);
+            Vector2 b = Project(triangle.B, origin, east, north);
+            Vector2 c = Project(triangle.C, origin, east, north);
+
+            if (PointInTriangle(projectedPoint, a, b, c))
+                return triangle.Id;
+        }
+
+        return -1;
+    }
+
+    private static Vector2 Project(
+        Vector3 point,
+        Vector3 origin,
+        Vector3 east,
+        Vector3 north)
+    {
+        Vector3 pointDirection = point.normalized;
+        Vector3 originDirection = origin.normalized;
+
+        float denominator =
+            Vector3.Dot(pointDirection, originDirection);
+
+        if (denominator <= 0.000001f)
+            return new Vector2(float.NaN, float.NaN);
+
+        float radius = origin.magnitude;
+
+        return new Vector2(
+            radius *
+                Vector3.Dot(pointDirection, east) /
+                denominator,
+            radius *
+                Vector3.Dot(pointDirection, north) /
+                denominator);
+    }
+
+    private static bool PointInTriangle(
+        Vector2 point,
+        Vector2 a,
+        Vector2 b,
+        Vector2 c)
+    {
+        if (float.IsNaN(point.x) || float.IsNaN(point.y) ||
+            float.IsNaN(a.x) || float.IsNaN(a.y) ||
+            float.IsNaN(b.x) || float.IsNaN(b.y) ||
+            float.IsNaN(c.x) || float.IsNaN(c.y) ||
+            float.IsInfinity(point.x) || float.IsInfinity(point.y) ||
+            float.IsInfinity(a.x) || float.IsInfinity(a.y) ||
+            float.IsInfinity(b.x) || float.IsInfinity(b.y) ||
+            float.IsInfinity(c.x) || float.IsInfinity(c.y))
+        {
+            return false;
+        }
+
+        float ab = (b.y - a.y) * (point.x - b.x) -
+                   (b.x - a.x) * (point.y - b.y);
+        float bc = (c.y - b.y) * (point.x - c.x) -
+                   (c.x - b.x) * (point.y - c.y);
+        float ca = (a.y - c.y) * (point.x - a.x) -
+                   (a.x - c.x) * (point.y - a.y);
+
+        const float epsilon = 0.000001f;
+
+        bool hasNegative =
+            ab < -epsilon || bc < -epsilon || ca < -epsilon;
+        bool hasPositive =
+            ab > epsilon || bc > epsilon || ca > epsilon;
+
+        return !(hasNegative && hasPositive);
     }
 
     private static Vector3 ToDirection(

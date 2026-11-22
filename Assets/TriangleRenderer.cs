@@ -23,6 +23,16 @@ public class TriangleRenderer : MonoBehaviour
         Vector2 c,
         Color color)
     {
+        if (float.IsNaN(a.x) || float.IsNaN(a.y) ||
+            float.IsNaN(b.x) || float.IsNaN(b.y) ||
+            float.IsNaN(c.x) || float.IsNaN(c.y) ||
+            float.IsInfinity(a.x) || float.IsInfinity(a.y) ||
+            float.IsInfinity(b.x) || float.IsInfinity(b.y) ||
+            float.IsInfinity(c.x) || float.IsInfinity(c.y))
+        {
+            return;
+        }
+
         mesh.Clear();
 
         mesh.vertices = new Vector3[]
