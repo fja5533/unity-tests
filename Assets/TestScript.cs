@@ -3,8 +3,8 @@ using UnityEngine;
 
 public class TestScript : MonoBehaviour
 {
-    public float lat = 43.1140f;
-    public float lng = -77.5689f;
+    public float lat = 40.440624f;
+    public float lng = -79.995888f;
 
     public float movementMeters = 100f;
 
@@ -12,6 +12,12 @@ public class TestScript : MonoBehaviour
     public Vector2 lastmove;
 
     private const float EarthRadiusMeters = 6371008.8f;
+
+    private void Awake()
+    {
+        lat = 40.440624f;
+        lng = -79.995888f;
+    }
 
     void Start()
     {

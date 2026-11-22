@@ -148,9 +148,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 95c3ff22a4c14f64999ee271cf153783, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  lat: 0
-  lng: 0
-  movementMeters: 1000
+  lat: 40.440624
+  lng: -79.995888
+  movementMeters: 100
   moved: 0
   lastmove: {x: 0, y: 0}
 --- !u!4 &91215315

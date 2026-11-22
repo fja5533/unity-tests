@@ -1,4 +1,5 @@
 
+using UnityEditor.ShaderGraph.Internal;
 using UnityEngine;
 
 [RequireComponent(typeof(MeshFilter))]
@@ -54,6 +55,7 @@ public class TriangleRenderer : MonoBehaviour
             Vector3.back
         };
 
+        color.a = 0.3f;
         meshRenderer.material.color = color;
     }
 }

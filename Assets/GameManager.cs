@@ -38,7 +38,12 @@ public class GameManager : MonoBehaviour {
 
     private readonly Dictionary<long, GeoTriangle> triangleCache = new();
     private readonly Vector2[,] facePositions = new Vector2[20, 3];
-    private const float NetFaceSideUnity = 10f;
+    private float netFaceSideUnity = 10f;
+    private long lastRenderedTriangleId = -1;
+    private float lastRenderedLatitude = float.NaN;
+    private float lastRenderedLongitude = float.NaN;
+    private OsmTileMap osmTileMap;
+    private bool markerScaleInitialized;
 
     private Vector3 mapEast;
     private Vector3 mapNorth;
@@ -143,7 +148,17 @@ public class GameManager : MonoBehaviour {
         for (int i = 0; i < vertices.Length; i++)
             vertices[i] = vertices[i].normalized;
 
-        grid = new GeodesicGrid(vertices, GetIcosahedronFaces(), 4);
+        grid = new GeodesicGrid(vertices, GetIcosahedronFaces(), 13400);
+        const float OsmTileMetersAtZoom16 = 611.496f;
+        netFaceSideUnity =
+            grid.FaceEdgeMeters /
+            OsmTileMetersAtZoom16;
+        osmTileMap = gameObject.AddComponent<OsmTileMap>();
+        osmTileMap.Configure(
+            zoom: 16,
+            tileRadius: 3,
+            unityPerMeter:
+                1f / 611.496f);
     }
 
     private void ClearRenderedTriangles()
@@ -213,11 +228,19 @@ public class GameManager : MonoBehaviour {
 
         playerMarker.transform.position =
             new Vector3(0f, 0f, -1f);
+
+        if (!markerScaleInitialized)
+        {
+            const float markerScale = 0.04f;
+            playerMarker.transform.localScale =
+                Vector3.one * markerScale;
+            markerScaleInitialized = true;
+        }
     }
 
     private void BuildFaceNet(int rootFace)
     {
-        float side = NetFaceSideUnity;
+        float side = netFaceSideUnity;
         float height = side * Mathf.Sqrt(3f) * 0.5f;
 
         for (int face = 0; face < 20; face++)
@@ -493,6 +516,10 @@ public class GameManager : MonoBehaviour {
     void Update()
     {
         TestScript gps = player.GetComponent<TestScript>();
+        if (osmTileMap != null)
+        {
+            osmTileMap.SetLocation(gps.lat, gps.lng);
+        }
 
             long triangleId = grid.FindTriangle(
                 gps.lat,
@@ -503,16 +530,24 @@ public class GameManager : MonoBehaviour {
 
             GeoTriangle triangle = GetCachedTriangle(triangleId);
 
-            Debug.Log($"Current triangle: {triangle.Id}");
-            Debug.Log($"Neighbor A: {triangle.NeighborA}");
-            Debug.Log($"Neighbor B: {triangle.NeighborB}");
-            Debug.Log($"Neighbor C: {triangle.NeighborC}");
-            
-    
-            RenderNeighborhood(
-                triangle,
-                gps.lat,
-                gps.lng);
+            bool gpsMoved =
+                Mathf.Abs(gps.lat - lastRenderedLatitude) >
+                    0.0000001f ||
+                Mathf.Abs(gps.lng - lastRenderedLongitude) >
+                    0.0000001f;
+
+            if (gpsMoved ||
+                renderedTriangles.Count == 0 ||
+                triangleId != lastRenderedTriangleId)
+            {
+                lastRenderedTriangleId = triangleId;
+                lastRenderedLatitude = gps.lat;
+                lastRenderedLongitude = gps.lng;
+                RenderNeighborhood(
+                    triangle,
+                    gps.lat,
+                    gps.lng);
+            }
     }
     private int[,] GetIcosahedronFaces()
     {

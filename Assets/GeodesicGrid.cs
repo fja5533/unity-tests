@@ -46,7 +46,18 @@ public class GeodesicGrid
 
         baseFaces = faces;
 
-        BuildMesh();
+        if (frequency <= 100)
+        {
+            BuildMesh();
+        }
+        else
+        {
+            // Large grids are generated on demand around the player.
+            for (int face = 0; face < 20; face++)
+            {
+                faceTriangles[face] = new List<long>();
+            }
+        }
 
         if (baseFaces.GetLength(0) == 20)
         {
@@ -360,7 +371,13 @@ private void BuildFace(
     public GeoTriangle GetTriangle(long triangleId)
     {
         if (!triangles.TryGetValue(triangleId, out GeoTriangle triangle))
-            throw new ArgumentException("Invalid triangle ID.");
+        {
+            triangle = BuildOnDemandTriangle(triangleId);
+            if (triangle == null)
+                throw new ArgumentException("Invalid triangle ID.");
+
+            triangles[triangleId] = triangle;
+        }
 
         return triangle;
     }
@@ -368,6 +385,192 @@ private void BuildFace(
     public int GetTriangleFace(long triangleId)
     {
         return GetTriangle(triangleId).Face;
+    }
+
+    private static long MakeStreamingTriangleId(
+        int face,
+        int i,
+        int j,
+        bool secondTriangle)
+    {
+        return
+            ((long)(face & 31) << 56) |
+            ((long)(i & 0xffffff) << 28) |
+            ((long)(j & 0xffffff) << 1) |
+            (secondTriangle ? 1L : 0L);
+    }
+
+    private GeoTriangle BuildOnDemandTriangle(long triangleId)
+    {
+        int face = (int)((triangleId >> 56) & 31);
+        int i = (int)((triangleId >> 28) & 0xffffff);
+        int j = (int)((triangleId >> 1) & 0xffffff);
+        bool second = (triangleId & 1) != 0;
+
+        if (face < 0 || face >= 20 ||
+            i < 0 || j < 0 ||
+            i + j >= Frequency)
+        {
+            return null;
+        }
+
+        Vector3 a = baseVertices[baseFaces[face, 0]];
+        Vector3 b = baseVertices[baseFaces[face, 1]];
+        Vector3 c = baseVertices[baseFaces[face, 2]];
+
+        Vector3 GridPoint(int gridI, int gridJ)
+        {
+            float u = (float)gridI / Frequency;
+            float v = (float)gridJ / Frequency;
+            return a + (b - a) * u + (c - a) * v;
+        }
+
+        Vector3 pointA;
+        Vector3 pointB;
+        Vector3 pointC;
+
+        if (second)
+        {
+            pointA = GridPoint(i + 1, j);
+            pointB = GridPoint(i + 1, j + 1);
+            pointC = GridPoint(i, j + 1);
+        }
+        else
+        {
+            pointA = GridPoint(i, j);
+            pointB = GridPoint(i + 1, j);
+            pointC = GridPoint(i, j + 1);
+        }
+
+        long[] neighbors = FindOnDemandNeighbors(
+            face,
+            i,
+            j,
+            second);
+
+        return new GeoTriangle
+        {
+            Id = triangleId,
+            Face = face,
+            A = pointA,
+            B = pointB,
+            C = pointC,
+            NeighborA = neighbors[0],
+            NeighborB = neighbors[1],
+            NeighborC = neighbors[2]
+        };
+    }
+
+    private long[] FindOnDemandNeighbors(
+        int face,
+        int i,
+        int j,
+        bool second)
+    {
+        long[] neighbors = { -1L, -1L, -1L };
+        int neighborIndex = 0;
+
+        Vector3[] thisVertices =
+            second
+                ? new[]
+                {
+                    GetGridPoint(face, i + 1, j),
+                    GetGridPoint(face, i + 1, j + 1),
+                    GetGridPoint(face, i, j + 1)
+                }
+                : new[]
+                {
+                    GetGridPoint(face, i, j),
+                    GetGridPoint(face, i + 1, j),
+                    GetGridPoint(face, i, j + 1)
+                };
+
+        for (int candidateI = i - 2;
+             candidateI <= i + 2;
+             candidateI++)
+        {
+            for (int candidateJ = j - 2;
+                 candidateJ <= j + 2;
+                 candidateJ++)
+            {
+                if (candidateI < 0 ||
+                    candidateJ < 0 ||
+                    candidateI + candidateJ >= Frequency)
+                {
+                    continue;
+                }
+
+                for (int candidateSecond = 0;
+                     candidateSecond < 2;
+                     candidateSecond++)
+                {
+                    if (candidateI == i &&
+                        candidateJ == j &&
+                        candidateSecond == (second ? 1 : 0))
+                    {
+                        continue;
+                    }
+
+                    Vector3[] candidateVertices =
+                        candidateSecond != 0
+                            ? new[]
+                            {
+                                GetGridPoint(face, candidateI + 1, candidateJ),
+                                GetGridPoint(face, candidateI + 1, candidateJ + 1),
+                                GetGridPoint(face, candidateI, candidateJ + 1)
+                            }
+                            : new[]
+                            {
+                                GetGridPoint(face, candidateI, candidateJ),
+                                GetGridPoint(face, candidateI + 1, candidateJ),
+                                GetGridPoint(face, candidateI, candidateJ + 1)
+                            };
+
+                    int sharedVertices = 0;
+                    foreach (Vector3 a in thisVertices)
+                    {
+                        foreach (Vector3 b in candidateVertices)
+                        {
+                            if (a == b)
+                            {
+                                sharedVertices++;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (sharedVertices == 2)
+                    {
+                        neighbors[neighborIndex++] =
+                            MakeStreamingTriangleId(
+                                face,
+                                candidateI,
+                                candidateJ,
+                                candidateSecond != 0);
+
+                        if (neighborIndex == 3)
+                            return neighbors;
+                    }
+                }
+            }
+        }
+
+        return neighbors;
+    }
+
+    private Vector3 GetGridPoint(
+        int face,
+        int i,
+        int j)
+    {
+        Vector3 a = baseVertices[baseFaces[face, 0]];
+        Vector3 b = baseVertices[baseFaces[face, 1]];
+        Vector3 c = baseVertices[baseFaces[face, 2]];
+
+        float u = (float)i / Frequency;
+        float v = (float)j / Frequency;
+
+        return a + (b - a) * u + (c - a) * v;
     }
 
     public bool TryGetGpsFace(
@@ -454,6 +657,75 @@ private void BuildFace(
     public long FindTriangle(double latitude, double longitude)
     {
         Vector3 direction = ToDirection(latitude, longitude);
+
+        if (Frequency > 100)
+        {
+            for (int face = 0; face < 20; face++)
+            {
+                Vector3 a =
+                    baseVertices[baseFaces[face, 0]];
+                Vector3 b =
+                    baseVertices[baseFaces[face, 1]];
+                Vector3 c =
+                    baseVertices[baseFaces[face, 2]];
+
+                if (!RayIntersectsTrianglePoint(
+                    direction,
+                    a,
+                    b,
+                    c,
+                    out Vector3 point))
+                {
+                    continue;
+                }
+
+                Vector3 barycentric =
+                    GetBarycentric(point, face);
+
+                float u =
+                    Mathf.Clamp01(barycentric.y) * Frequency;
+                float v =
+                    Mathf.Clamp01(barycentric.z) * Frequency;
+                int i =
+                    Mathf.Clamp(
+                        Mathf.FloorToInt(u),
+                        0,
+                        Frequency - 1);
+                int j =
+                    Mathf.Clamp(
+                        Mathf.FloorToInt(v),
+                        0,
+                        Frequency - i - 1);
+
+                bool second =
+                    (u - i) + (v - j) > 1f;
+
+                if (second && i + j >= Frequency - 1)
+                    second = false;
+
+                long id =
+                    MakeStreamingTriangleId(
+                        face,
+                        i,
+                        j,
+                        second);
+
+                GeoTriangle triangle =
+                    BuildOnDemandTriangle(id);
+
+                if (triangle != null &&
+                    RayIntersectsTriangle(
+                        direction,
+                        triangle.A,
+                        triangle.B,
+                        triangle.C))
+                {
+                    return id;
+                }
+            }
+
+            return -1;
+        }
 
         // Find the original icosahedron face hit by the GPS ray.
         for (int face = 0; face < 20; face++)
