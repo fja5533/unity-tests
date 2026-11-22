@@ -149,8 +149,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   lat: 40.440624
-  lng: -79.995888
-  movementMeters: 100
+  lng: -79.99589
+  movementMeters: 10
   moved: 0
   lastmove: {x: 0, y: 0}
 --- !u!4 &91215315
@@ -409,7 +409,7 @@ Camera:
   far clip plane: 1000
   field of view: 34
   orthographic: 1
-  orthographic size: 100
+  orthographic size: 1
   m_Depth: -1
   m_CullingMask:
     serializedVersion: 2
