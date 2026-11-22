@@ -402,6 +402,11 @@ public class GameManager : MonoBehaviour {
             (float)Math.Cos(lat),
             (float)(-Math.Sin(lat) * Math.Sin(lon)));
 
+        Vector3 eastDirection = new Vector3(
+            (float)-Math.Sin(lon),
+            0f,
+            (float)Math.Cos(lon));
+
         Vector3 a = grid.GetFaceVertex(face, 0);
         Vector3 b = grid.GetFaceVertex(face, 1);
         Vector3 c = grid.GetFaceVertex(face, 2);
@@ -431,13 +436,35 @@ public class GameManager : MonoBehaviour {
         if (northInNet.sqrMagnitude < 0.000001f)
             return;
 
-        float currentAngle =
-            Mathf.Atan2(northInNet.y, northInNet.x);
+        Vector3 eastSurfacePoint =
+            surfacePoint +
+            eastDirection.normalized *
+            NorthStepMeters;
+        Vector3 eastBarycentric =
+            grid.GetFaceBarycentric(
+                eastSurfacePoint,
+                face);
+        Vector2 eastNetPoint =
+            MapBarycentric(eastBarycentric, face);
+        Vector2 eastInNet =
+            eastNetPoint - currentNetPoint;
+
+        if (eastInNet.sqrMagnitude < 0.000001f)
+            return;
+
         float rotation =
-            Mathf.PI * 0.5f - currentAngle;
+            Mathf.PI * 0.5f -
+            Mathf.Atan2(northInNet.y, northInNet.x);
 
         float cos = Mathf.Cos(rotation);
         float sin = Mathf.Sin(rotation);
+
+        Vector2 eastAfterRotation =
+            new Vector2(
+                eastInNet.x * cos - eastInNet.y * sin,
+                eastInNet.x * sin + eastInNet.y * cos);
+        bool reflectEast =
+            eastAfterRotation.x < 0f;
 
         for (int netFace = 0; netFace < 20; netFace++)
         {
@@ -445,10 +472,15 @@ public class GameManager : MonoBehaviour {
             {
                 Vector2 point =
                     facePositions[netFace, corner];
-                facePositions[netFace, corner] =
+                Vector2 rotated =
                     new Vector2(
                         point.x * cos - point.y * sin,
                         point.x * sin + point.y * cos);
+
+                facePositions[netFace, corner] =
+                    reflectEast
+                        ? new Vector2(-rotated.x, rotated.y)
+                        : rotated;
             }
         }
     }
