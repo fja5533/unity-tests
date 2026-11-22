@@ -14,6 +14,9 @@ public class GeodesicGrid
     private readonly Dictionary<int, List<long>> faceTriangles = new();
 
     public int Frequency { get; }
+    public float FaceEdgeMeters { get; }
+    public float TileEdgeMeters { get; }
+    public float SubdivisionEdgeMeters { get; }
 
     public GeodesicGrid(
         Vector3[] vertices,
@@ -44,6 +47,20 @@ public class GeodesicGrid
         baseFaces = faces;
 
         BuildMesh();
+
+        if (baseFaces.GetLength(0) == 20)
+        {
+            Vector3 faceA =
+                baseVertices[baseFaces[0, 0]];
+            Vector3 faceB =
+                baseVertices[baseFaces[0, 1]];
+
+            FaceEdgeMeters =
+                (faceB - faceA).magnitude;
+        }
+
+        TileEdgeMeters = FaceEdgeMeters / frequency;
+        SubdivisionEdgeMeters = TileEdgeMeters;
     }
 
     // Quantized position key lets adjacent faces share vertices.
@@ -174,6 +191,7 @@ private VertexKey MakeEdgeKey(int start, int end, int step)
             triangles[record.id] = new GeoTriangle
             {
                 Id = record.id,
+                Face = record.face,
 
                 A = vertices[record.a],
                 B = vertices[record.b],
@@ -347,6 +365,92 @@ private void BuildFace(
         return triangle;
     }
 
+    public int GetTriangleFace(long triangleId)
+    {
+        return GetTriangle(triangleId).Face;
+    }
+
+    public bool TryGetGpsFace(
+        double latitude,
+        double longitude,
+        out int face,
+        out Vector3 barycentric)
+    {
+        Vector3 direction = ToDirection(latitude, longitude);
+
+        for (face = 0; face < 20; face++)
+        {
+            Vector3 a = baseVertices[baseFaces[face, 0]];
+            Vector3 b = baseVertices[baseFaces[face, 1]];
+            Vector3 c = baseVertices[baseFaces[face, 2]];
+
+            if (RayIntersectsTrianglePoint(
+                direction,
+                a,
+                b,
+                c,
+                out Vector3 point))
+            {
+                barycentric = GetBarycentric(point, face);
+                return true;
+            }
+        }
+
+        face = -1;
+        barycentric = Vector3.zero;
+        return false;
+    }
+
+    public Vector3 GetFaceBarycentric(
+        Vector3 point,
+        int face)
+    {
+        return GetBarycentric(point, face);
+    }
+
+    public Vector3 GetFaceVertex(int face, int corner)
+    {
+        if (face < 0 || face >= 20 || corner < 0 || corner >= 3)
+            throw new ArgumentOutOfRangeException();
+
+        return baseVertices[baseFaces[face, corner]];
+    }
+
+    public int GetFaceVertexIndex(int face, int corner)
+    {
+        if (face < 0 || face >= 20 || corner < 0 || corner >= 3)
+            throw new ArgumentOutOfRangeException();
+
+        return baseFaces[face, corner];
+    }
+
+    private Vector3 GetBarycentric(
+        Vector3 point,
+        int face)
+    {
+        Vector3 a = baseVertices[baseFaces[face, 0]];
+        Vector3 b = baseVertices[baseFaces[face, 1]];
+        Vector3 c = baseVertices[baseFaces[face, 2]];
+
+        Vector3 normal = Vector3.Cross(b - a, c - a);
+        float denominator = Vector3.Dot(normal, normal);
+
+        if (denominator <= 0.0000001f)
+            return Vector3.zero;
+
+        float aWeight = Vector3.Dot(
+            Vector3.Cross(b - point, c - point),
+            normal) / denominator;
+
+        float bWeight = Vector3.Dot(
+            Vector3.Cross(c - point, a - point),
+            normal) / denominator;
+
+        float cWeight = 1f - aWeight - bWeight;
+
+        return new Vector3(aWeight, bWeight, cWeight);
+    }
+
     public long FindTriangle(double latitude, double longitude)
     {
         Vector3 direction = ToDirection(latitude, longitude);
@@ -498,6 +602,21 @@ private void BuildFace(
         Vector3 b,
         Vector3 c)
     {
+        return RayIntersectsTrianglePoint(
+            direction,
+            a,
+            b,
+            c,
+            out _);
+    }
+
+    private static bool RayIntersectsTrianglePoint(
+        Vector3 direction,
+        Vector3 a,
+        Vector3 b,
+        Vector3 c,
+        out Vector3 point)
+    {
         Vector3 edge1 = b - a;
         Vector3 edge2 = c - a;
 
@@ -506,7 +625,10 @@ private void BuildFace(
         float det = Vector3.Dot(edge1, pvec);
 
         if (Mathf.Abs(det) < 0.0000001f)
+        {
+            point = Vector3.zero;
             return false;
+        }
 
         float invDet = 1f / det;
 
@@ -515,17 +637,30 @@ private void BuildFace(
         float u = Vector3.Dot(tvec, pvec) * invDet;
 
         if (u < 0 || u > 1)
+        {
+            point = Vector3.zero;
             return false;
+        }
 
         Vector3 qvec = Vector3.Cross(tvec, edge1);
 
         float v = Vector3.Dot(direction, qvec) * invDet;
 
         if (v < 0 || u + v > 1)
+        {
+            point = Vector3.zero;
             return false;
+        }
 
         float t = Vector3.Dot(edge2, qvec) * invDet;
 
-        return t > 0;
+        if (t <= 0)
+        {
+            point = Vector3.zero;
+            return false;
+        }
+
+        point = direction * t;
+        return true;
     }
 }

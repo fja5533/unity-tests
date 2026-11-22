@@ -3,6 +3,7 @@ using UnityEngine;
 public class GeoTriangle
 {
     public long Id { get; set; }
+    public int Face { get; set; }
 
     public Vector3 A { get; set; }
     public Vector3 B { get; set; }
