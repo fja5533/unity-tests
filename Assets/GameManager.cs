@@ -167,9 +167,8 @@ public class GameManager : MonoBehaviour {
 
         if (!markerScaleInitialized)
         {
-            const float markerScale = 0.04f;
-            playerMarker.transform.localScale =
-                Vector3.one * markerScale;
+            const float markerScale = 0.004f;
+            playerMarker.transform.localScale = new Vector3(markerScale, markerScale, 1);
             markerScaleInitialized = true;
         }
     }

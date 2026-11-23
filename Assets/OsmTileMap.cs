@@ -191,7 +191,6 @@ public class OsmTileMap : MonoBehaviour
         renderer.color = Color.white;
 
         renderedTiles[key] = tile;
-        Debug.Log("Loaded OSM tile " + key);
     }
 
     private void UpdateExistingTilePositions(
