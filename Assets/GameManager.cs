@@ -41,6 +41,7 @@ public class GameManager : MonoBehaviour {
     private bool markerScaleInitialized;
     private LambertAzimuthalGrid lattice;
     private long lastRenderedLatticeId = -1;
+    private EqualAreaGrid equalAreaGrid;
     private double latticeOriginLatitude;
     private double latticeOriginLongitude;
     private Vector2 fixedLatticeAnchor;
@@ -88,6 +89,12 @@ public class GameManager : MonoBehaviour {
             player.GetComponent<TestScript>();
         lattice = new LambertAzimuthalGrid();
         lattice.Configure(
+            gps.lat,
+            gps.lng,
+            500f);
+        equalAreaGrid =
+            new EqualAreaGrid();
+        equalAreaGrid.Configure(
             gps.lat,
             gps.lng,
             500f);
@@ -455,7 +462,7 @@ public class GameManager : MonoBehaviour {
         }
 
         Vector3 latticePosition =
-            lattice.GetPlayerLatticePosition(
+            equalAreaGrid.GetLatticePosition(
                 latitude,
                 longitude);
         int i =
@@ -467,10 +474,9 @@ public class GameManager : MonoBehaviour {
             0.5f;
 
         Vector2 anchor =
-            lattice.GetTriangleAnchor(
+            equalAreaGrid.GetPlayerRelativePoint(
                 latitude,
                 longitude);
-        fixedLatticeAnchor = anchor;
 
         RenderFixedTriangle(
             i,
@@ -483,7 +489,7 @@ public class GameManager : MonoBehaviour {
              neighborIndex < 3;
              neighborIndex++)
         {
-            lattice.GetNeighbor(
+            GetEqualAreaNeighbor(
                 i,
                 j,
                 second,
@@ -498,6 +504,55 @@ public class GameManager : MonoBehaviour {
                 neighborSecond,
                 anchor,
                 false);
+        }
+    }
+
+    private void GetEqualAreaNeighbor(
+        int i,
+        int j,
+        bool second,
+        int neighborIndex,
+        out int neighborI,
+        out int neighborJ,
+        out bool neighborSecond)
+    {
+        neighborI = i;
+        neighborJ = j;
+        neighborSecond = second;
+
+        if (!second)
+        {
+            switch (neighborIndex)
+            {
+                case 0:
+                    neighborSecond = true;
+                    break;
+                case 1:
+                    neighborJ = j - 1;
+                    neighborSecond = true;
+                    break;
+                case 2:
+                    neighborI = i - 1;
+                    neighborSecond = true;
+                    break;
+            }
+        }
+        else
+        {
+            switch (neighborIndex)
+            {
+                case 0:
+                    neighborSecond = false;
+                    break;
+                case 1:
+                    neighborI = i + 1;
+                    neighborSecond = false;
+                    break;
+                case 2:
+                    neighborJ = j + 1;
+                    neighborSecond = false;
+                    break;
+            }
         }
     }
 
@@ -516,19 +571,19 @@ public class GameManager : MonoBehaviour {
         }
 
         Vector2 a =
-            lattice.GetTrianglePoint(
+            equalAreaGrid.GetTrianglePoint(
                 i,
                 j,
                 second,
                 0);
         Vector2 b =
-            lattice.GetTrianglePoint(
+            equalAreaGrid.GetTrianglePoint(
                 i,
                 j,
                 second,
                 1);
         Vector2 c =
-            lattice.GetTrianglePoint(
+            equalAreaGrid.GetTrianglePoint(
                 i,
                 j,
                 second,
@@ -563,9 +618,7 @@ public class GameManager : MonoBehaviour {
         double longitude)
     {
         Vector2 currentAnchor =
-            lattice.GetRelativeScreenPoint(
-                latticeOriginLatitude,
-                latticeOriginLongitude,
+            equalAreaGrid.GetPlayerRelativePoint(
                 latitude,
                 longitude);
 
@@ -596,7 +649,7 @@ public class GameManager : MonoBehaviour {
         }
 
         long latticeId =
-            lattice.GetTriangleId(
+            equalAreaGrid.GetTriangleId(
                 gps.lat,
                 gps.lng);
 
