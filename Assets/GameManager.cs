@@ -40,8 +40,8 @@ public class GameManager : MonoBehaviour {
     private readonly Vector2[,] facePositions = new Vector2[20, 3];
     private float netFaceSideUnity = 10f;
     private long lastRenderedTriangleId = -1;
-    private float lastRenderedLatitude = float.NaN;
-    private float lastRenderedLongitude = float.NaN;
+    private double netOriginLatitude;
+    private double netOriginLongitude;
     private OsmTileMap osmTileMap;
     private bool markerScaleInitialized;
 
@@ -177,6 +177,8 @@ public class GameManager : MonoBehaviour {
         double longitude)
     {
         ClearRenderedTriangles();
+        netOriginLatitude = latitude;
+        netOriginLongitude = longitude;
 
         if (!grid.TryGetGpsFace(
             latitude,
@@ -544,6 +546,36 @@ public class GameManager : MonoBehaviour {
         renderedTriangles[triangle.Id] = obj;
     }
 
+    private void ShiftTriangleNet(
+        double originLatitude,
+        double originLongitude,
+        double latitude,
+        double longitude)
+    {
+        Vector2 playerOffset =
+            OsmTileMap.GetUnityOffset(
+                originLatitude,
+                originLongitude,
+                latitude,
+                longitude,
+                16);
+
+        Vector3 shift =
+            new Vector3(
+                -playerOffset.x,
+                -playerOffset.y,
+                0f);
+
+        foreach (GameObject triangleObject in
+                 renderedTriangles.Values)
+        {
+            triangleObject.transform.position = shift;
+        }
+
+        playerMarker.transform.position =
+            new Vector3(0f, 0f, -1f);
+    }
+
     // Update is called once per frame
     void Update()
     {
@@ -562,21 +594,20 @@ public class GameManager : MonoBehaviour {
 
             GeoTriangle triangle = GetCachedTriangle(triangleId);
 
-            bool gpsMoved =
-                Mathf.Abs(gps.lat - lastRenderedLatitude) >
-                    0.0000001f ||
-                Mathf.Abs(gps.lng - lastRenderedLongitude) >
-                    0.0000001f;
-
-            if (gpsMoved ||
-                renderedTriangles.Count == 0 ||
+            if (renderedTriangles.Count == 0 ||
                 triangleId != lastRenderedTriangleId)
             {
                 lastRenderedTriangleId = triangleId;
-                lastRenderedLatitude = gps.lat;
-                lastRenderedLongitude = gps.lng;
                 RenderNeighborhood(
                     triangle,
+                    gps.lat,
+                    gps.lng);
+            }
+            else
+            {
+                ShiftTriangleNet(
+                    netOriginLatitude,
+                    netOriginLongitude,
                     gps.lat,
                     gps.lng);
             }

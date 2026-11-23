@@ -325,6 +325,47 @@ public class OsmTileMap : MonoBehaviour
             count;
     }
 
+    public static Vector2 GetUnityOffset(
+        double originLatitude,
+        double originLongitude,
+        double latitude,
+        double longitude,
+        int zoom)
+    {
+        double originPixelX =
+            LongitudeToPixelX(originLongitude, zoom);
+        double originPixelY =
+            LatitudeToPixelY(originLatitude, zoom);
+        double playerPixelX =
+            LongitudeToPixelX(longitude, zoom);
+        double playerPixelY =
+            LatitudeToPixelY(latitude, zoom);
+
+        double wrappedWorldPixelWidth =
+            TileSizePixels *
+            (double)(1 << zoom);
+        double eastPixels =
+            playerPixelX - originPixelX;
+
+        if (eastPixels >
+            wrappedWorldPixelWidth * 0.5)
+        {
+            eastPixels -= wrappedWorldPixelWidth;
+        }
+        else if (eastPixels <
+            -wrappedWorldPixelWidth * 0.5)
+        {
+            eastPixels += wrappedWorldPixelWidth;
+        }
+
+        double northPixels =
+            originPixelY - playerPixelY;
+
+        return new Vector2(
+            (float)(eastPixels / TileSizePixels),
+            (float)(northPixels / TileSizePixels));
+    }
+
     private void OnDestroy()
     {
         foreach (Texture2D texture in textureCache.Values)
