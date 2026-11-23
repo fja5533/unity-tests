@@ -202,6 +202,19 @@ private VertexKey MakeEdgeKey(int start, int end, int step)
                 A = vertices[record.a],
                 B = vertices[record.b],
                 C = vertices[record.c],
+                AreaMeters2 =
+                    Vector3.Cross(
+                        vertices[record.b] -
+                        vertices[record.a],
+                        vertices[record.c] -
+                        vertices[record.a])
+                        .magnitude *
+                    0.5f,
+                GroundAreaMeters2 =
+                    CalculateSphericalArea(
+                        vertices[record.a],
+                        vertices[record.b],
+                        vertices[record.c]),
 
                 NeighborA = record.neighborAB,
                 NeighborB = record.neighborBC,
@@ -450,6 +463,17 @@ private void BuildFace(
             A = pointA,
             B = pointB,
             C = pointC,
+            AreaMeters2 =
+                Vector3.Cross(
+                    pointB - pointA,
+                    pointC - pointA)
+                    .magnitude *
+                0.5f,
+            GroundAreaMeters2 =
+                CalculateSphericalArea(
+                    pointA,
+                    pointB,
+                    pointC),
             NeighborA = neighbors[0],
             NeighborB = neighbors[1],
             NeighborC = neighbors[2]
@@ -814,6 +838,47 @@ private void BuildFace(
         else if (longitude < -180.0)
             longitude += 360.0;
         return longitude;
+    }
+
+    private static float CalculateSphericalArea(
+        Vector3 a,
+        Vector3 b,
+        Vector3 c)
+    {
+        const float EarthRadiusMeters =
+            6371008.8f;
+
+        Vector3 aDirection =
+            a.normalized;
+        Vector3 bDirection =
+            b.normalized;
+        Vector3 cDirection =
+            c.normalized;
+
+        double determinant =
+            Vector3.Dot(
+                Vector3.Cross(
+                    aDirection,
+                    bDirection),
+                cDirection);
+
+        double denominator =
+            1.0 +
+            Vector3.Dot(aDirection, bDirection) +
+            Vector3.Dot(bDirection, cDirection) +
+            Vector3.Dot(cDirection, aDirection);
+
+        double excess =
+            2.0 *
+            Math.Atan2(
+                determinant,
+                denominator);
+
+        return
+            (float)(
+                Math.Abs(excess) *
+                EarthRadiusMeters *
+                EarthRadiusMeters);
     }
 
     private static bool RayIntersectsTriangle(

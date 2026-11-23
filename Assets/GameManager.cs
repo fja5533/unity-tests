@@ -37,14 +37,13 @@ public class GameManager : MonoBehaviour {
     private readonly Dictionary<long, GeoTriangle> triangleCache = new();
     private readonly Vector2[,] facePositions = new Vector2[20, 3];
     private float netFaceSideUnity = 10f;
-    private long lastRenderedTriangleId = -1;
-    private int lastRenderedFace = -1;
-    private double netOriginLatitude;
-    private double netOriginLongitude;
-    private int netOriginFace = -1;
-    private Vector3 netOriginBarycentric;
     private OsmTileMap osmTileMap;
     private bool markerScaleInitialized;
+    private LambertAzimuthalGrid lattice;
+    private long lastRenderedLatticeId = -1;
+    private double latticeOriginLatitude;
+    private double latticeOriginLongitude;
+    private Vector2 fixedLatticeAnchor;
 
     private GeoTriangle GetCachedTriangle(long id)
     {
@@ -85,6 +84,17 @@ public class GameManager : MonoBehaviour {
             vertices[i] = vertices[i].normalized;
 
         grid = new GeodesicGrid(vertices, GetIcosahedronFaces(), 13400);
+        TestScript gps =
+            player.GetComponent<TestScript>();
+        lattice = new LambertAzimuthalGrid();
+        lattice.Configure(
+            gps.lat,
+            gps.lng,
+            500f);
+        latticeOriginLatitude =
+            gps.lat;
+        latticeOriginLongitude =
+            gps.lng;
         const float OsmTileMetersAtZoom16 = 611.496f;
         netFaceSideUnity =
             grid.FaceEdgeMeters /
@@ -110,47 +120,9 @@ public class GameManager : MonoBehaviour {
         double latitude,
         double longitude)
     {
-        ClearRenderedTriangles();
-        netOriginLatitude = latitude;
-        netOriginLongitude = longitude;
-
-        playerMarker.SetActive(true);
-        playerMarker.transform.position =
-            new Vector3(0f, 0f, -1f);
-
-        RenderTriangleMercator(
-            triangle,
+        RenderFixedLattice(
             latitude,
-            longitude,
-            true);
-
-        long[] neighbors =
-        {
-            triangle.NeighborA,
-            triangle.NeighborB,
-            triangle.NeighborC
-        };
-
-        foreach (long id in neighbors)
-        {
-            if (id < 0)
-                continue;
-
-            GeoTriangle neighbor = GetCachedTriangle(id);
-
-            RenderTriangleMercator(
-                neighbor,
-                latitude,
-                longitude,
-                false);
-        }
-
-        if (!markerScaleInitialized)
-        {
-            const float markerScale = 0.004f;
-            playerMarker.transform.localScale = new Vector3(markerScale, markerScale, 1);
-            markerScaleInitialized = true;
-        }
+            longitude);
     }
 
     private void BuildFaceNet(int rootFace)
@@ -459,42 +431,81 @@ public class GameManager : MonoBehaviour {
         renderedTriangles[triangle.Id] = obj;
     }
 
-    private void ShiftTriangleNet(
-        double originLatitude,
-        double originLongitude,
+    private void RenderFixedLattice(
         double latitude,
         double longitude)
     {
-        Vector2 offset =
-            MercatorProjection.Project(
-                latitude,
-                longitude,
-                originLatitude,
-                originLongitude);
-        Vector3 shift =
-            new Vector3(
-                -offset.x,
-                -offset.y,
-                0f);
+        ClearRenderedTriangles();
 
-        foreach (GameObject triangleObject in
-                 renderedTriangles.Values)
-        {
-            triangleObject.transform.position =
-                new Vector3(
-                    shift.x,
-                    shift.y,
-                    0f);
-        }
-
+        playerMarker.SetActive(true);
         playerMarker.transform.position =
             new Vector3(0f, 0f, -1f);
+
+        if (!markerScaleInitialized)
+        {
+            const float markerScale =
+                0.004f;
+            playerMarker.transform.localScale =
+                new Vector3(
+                    markerScale,
+                    markerScale,
+                    1f);
+            markerScaleInitialized =
+                true;
+        }
+
+        Vector3 latticePosition =
+            lattice.GetPlayerLatticePosition(
+                latitude,
+                longitude);
+        int i =
+            (int)latticePosition.x;
+        int j =
+            (int)latticePosition.y;
+        bool second =
+            latticePosition.z >
+            0.5f;
+
+        Vector2 anchor =
+            lattice.GetTriangleAnchor(
+                latitude,
+                longitude);
+        fixedLatticeAnchor = anchor;
+
+        RenderFixedTriangle(
+            i,
+            j,
+            second,
+            anchor,
+            true);
+
+        for (int neighborIndex = 0;
+             neighborIndex < 3;
+             neighborIndex++)
+        {
+            lattice.GetNeighbor(
+                i,
+                j,
+                second,
+                neighborIndex,
+                out int neighborI,
+                out int neighborJ,
+                out bool neighborSecond);
+
+            RenderFixedTriangle(
+                neighborI,
+                neighborJ,
+                neighborSecond,
+                anchor,
+                false);
+        }
     }
 
-    private void RenderTriangleMercator(
-        GeoTriangle triangle,
-        double originLatitude,
-        double originLongitude,
+    private void RenderFixedTriangle(
+        int i,
+        int j,
+        bool second,
+        Vector2 anchor,
         bool isCurrent)
     {
         if (trianglePrefab == null)
@@ -505,27 +516,23 @@ public class GameManager : MonoBehaviour {
         }
 
         Vector2 a =
-            ProjectTrianglePoint(
-                triangle.A,
-                originLatitude,
-                originLongitude);
+            lattice.GetTrianglePoint(
+                i,
+                j,
+                second,
+                0);
         Vector2 b =
-            ProjectTrianglePoint(
-                triangle.B,
-                originLatitude,
-                originLongitude);
+            lattice.GetTrianglePoint(
+                i,
+                j,
+                second,
+                1);
         Vector2 c =
-            ProjectTrianglePoint(
-                triangle.C,
-                originLatitude,
-                originLongitude);
-
-        if (!IsFinite(a) ||
-            !IsFinite(b) ||
-            !IsFinite(c))
-        {
-            return;
-        }
+            lattice.GetTrianglePoint(
+                i,
+                j,
+                second,
+                2);
 
         GameObject obj =
             Instantiate(trianglePrefab);
@@ -534,7 +541,6 @@ public class GameManager : MonoBehaviour {
 
         TriangleRenderer renderer =
             obj.GetComponent<TriangleRenderer>();
-
         renderer.Initialize(
             a,
             b,
@@ -543,35 +549,41 @@ public class GameManager : MonoBehaviour {
                 ? Color.yellow
                 : Color.gray);
 
-        renderedTriangles[
-            triangle.Id] = obj;
+        long key =
+            LambertAzimuthalGrid.EncodeTriangleId(
+                i,
+                j,
+                second);
+        renderedTriangles[key] =
+            obj;
     }
 
-    private static Vector2 ProjectTrianglePoint(
-        Vector3 direction,
-        double originLatitude,
-        double originLongitude)
+    private void ShiftFixedLattice(
+        double latitude,
+        double longitude)
     {
-        MercatorProjection.DirectionToGps(
-            direction,
-            out double latitude,
-            out double longitude);
+        Vector2 currentAnchor =
+            lattice.GetRelativeScreenPoint(
+                latticeOriginLatitude,
+                latticeOriginLongitude,
+                latitude,
+                longitude);
 
-        return MercatorProjection.Project(
-            latitude,
-            longitude,
-            originLatitude,
-            originLongitude);
-    }
+        foreach (GameObject triangleObject in
+                 renderedTriangles.Values)
+        {
+            triangleObject.transform.position =
+                new Vector3(
+                    -currentAnchor.x,
+                    -currentAnchor.y,
+                    0f);
+        }
 
-    private static bool IsFinite(
-        Vector2 point)
-    {
-        return
-            !float.IsNaN(point.x) &&
-            !float.IsInfinity(point.x) &&
-            !float.IsNaN(point.y) &&
-            !float.IsInfinity(point.y);
+        playerMarker.transform.position =
+            new Vector3(
+                0f,
+                0f,
+                -1f);
     }
 
     // Update is called once per frame
@@ -583,41 +595,27 @@ public class GameManager : MonoBehaviour {
             osmTileMap.SetLocation(gps.lat, gps.lng);
         }
 
-        if (renderedTriangles.Count > 0)
+        long latticeId =
+            lattice.GetTriangleId(
+                gps.lat,
+                gps.lng);
+
+        if (renderedTriangles.Count == 0 ||
+            latticeId !=
+            lastRenderedLatticeId)
         {
-            ShiftTriangleNet(
-                netOriginLatitude,
-                netOriginLongitude,
+            lastRenderedLatticeId =
+                latticeId;
+            RenderFixedLattice(
                 gps.lat,
                 gps.lng);
         }
-
-            long triangleId = grid.FindTriangle(
+        else
+        {
+            ShiftFixedLattice(
                 gps.lat,
                 gps.lng);
-
-            if (triangleId < 0)
-                return;
-
-            GeoTriangle triangle = GetCachedTriangle(triangleId);
-
-            if (renderedTriangles.Count == 0 ||
-                triangleId != lastRenderedTriangleId)
-            {
-                lastRenderedTriangleId = triangleId;
-                RenderNeighborhood(
-                    triangle,
-                    gps.lat,
-                    gps.lng);
-            }
-            else
-            {
-                ShiftTriangleNet(
-                    netOriginLatitude,
-                    netOriginLongitude,
-                    gps.lat,
-                    gps.lng);
-            }
+        }
     }
     private int[,] GetIcosahedronFaces()
     {

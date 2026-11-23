@@ -205,13 +205,6 @@ public class OsmTileMap : MonoBehaviour
         double playerPixelY =
             LatitudeToPixelY(latitude, zoom);
 
-        double metersPerPixel =
-            EarthCircumferenceMeters /
-            (double)(TileSizePixels * (1 << zoom));
-        metersPerPixel = Math.Max(
-            metersPerPixel,
-            0.000001);
-
         foreach (var entry in renderedTiles)
         {
             string[] parts = entry.Key.Split(':');
@@ -226,17 +219,29 @@ public class OsmTileMap : MonoBehaviour
                 TileSizePixels * 0.5;
 
             double deltaPixelX =
-                tileCenterPixelX - playerPixelX;
+                tileCenterPixelX -
+                playerPixelX;
             double worldPixelWidth =
-                TileSizePixels * (double)(1 << zoom);
+                TileSizePixels *
+                (double)(1 << zoom);
 
-            if (deltaPixelX > worldPixelWidth * 0.5)
-                deltaPixelX -= worldPixelWidth;
-            else if (deltaPixelX < -worldPixelWidth * 0.5)
-                deltaPixelX += worldPixelWidth;
+            if (deltaPixelX >
+                worldPixelWidth * 0.5)
+            {
+                deltaPixelX -=
+                    worldPixelWidth;
+            }
+            else if (deltaPixelX <
+                     -worldPixelWidth *
+                     0.5)
+            {
+                deltaPixelX +=
+                    worldPixelWidth;
+            }
 
             double deltaPixelY =
-                playerPixelY - tileCenterPixelY;
+                playerPixelY -
+                tileCenterPixelY;
 
             float size =
                 UnityUnitsPerOsmTile;
@@ -321,6 +326,28 @@ public class OsmTileMap : MonoBehaviour
             count;
     }
 
+
+    private static double TileYToLatitude(
+        double tileY,
+        int zoom)
+    {
+        int tileCount =
+            1 << zoom;
+        double normalized =
+            tileY /
+            tileCount;
+        double n =
+            Math.PI *
+            (1.0 -
+             2.0 *
+             normalized);
+
+        return
+            180.0 /
+            Math.PI *
+            Math.Atan(
+                Math.Sinh(n));
+    }
 
     private void OnDestroy()
     {

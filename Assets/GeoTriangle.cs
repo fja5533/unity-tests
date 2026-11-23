@@ -8,6 +8,8 @@ public class GeoTriangle
     public Vector3 A { get; set; }
     public Vector3 B { get; set; }
     public Vector3 C { get; set; }
+    public float AreaMeters2 { get; set; }
+    public float GroundAreaMeters2 { get; set; }
 
     public long NeighborA { get; set; }
     public long NeighborB { get; set; }
