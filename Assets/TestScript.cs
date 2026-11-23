@@ -15,7 +15,7 @@ public class TestScript : MonoBehaviour
 
     private void Awake()
     {
-        lat = 40.440624f;
+        lat = 0.440624f;
         lng = -79.995888f;
     }
 
@@ -50,19 +50,62 @@ public class TestScript : MonoBehaviour
         float previousLat = lat;
         float previousLng = lng;
 
-        double latRadians = lat * Mathf.Deg2Rad;
+        double latitudeRadians =
+            lat * Mathf.Deg2Rad;
+        double longitudeRadians =
+            lng * Mathf.Deg2Rad;
 
-        lat += north / EarthRadiusMeters * Mathf.Rad2Deg;
+        double northRadians =
+            north / EarthRadiusMeters;
+        double eastRadians =
+            east / EarthRadiusMeters;
 
-        float longitudeScale =
-            Mathf.Cos((float)(latRadians));
+        double angularDistance =
+            Mathf.Sqrt(
+                (float)(
+                    northRadians * northRadians +
+                    eastRadians * eastRadians));
 
-        if (Mathf.Abs(longitudeScale) > 0.000001f)
+        if (angularDistance > 0.0000001)
         {
-            lng += east /
-                (EarthRadiusMeters * longitudeScale) *
-                Mathf.Rad2Deg;
+            double bearing =
+                Mathf.Atan2(
+                    (float)eastRadians,
+                    (float)northRadians);
+
+            double destinationLatitude =
+                Mathf.Asin(
+                    (float)(
+                        Mathf.Sin((float)latitudeRadians) *
+                        Mathf.Cos((float)angularDistance) +
+                        Mathf.Cos((float)latitudeRadians) *
+                        Mathf.Sin((float)angularDistance) *
+                        Mathf.Cos((float)bearing)));
+
+            double destinationLongitude =
+                longitudeRadians +
+                Mathf.Atan2(
+                    (float)(
+                        Mathf.Sin((float)bearing) *
+                        Mathf.Sin((float)angularDistance) *
+                        Mathf.Cos((float)latitudeRadians)),
+                    (float)(
+                        Mathf.Cos((float)angularDistance) -
+                        Mathf.Sin((float)latitudeRadians) *
+                        Mathf.Sin((float)destinationLatitude)));
+
+            lat =
+                (float)(
+                    destinationLatitude *
+                    Mathf.Rad2Deg);
+            lng =
+                (float)(
+                    destinationLongitude *
+                    Mathf.Rad2Deg);
         }
+
+        lat = Mathf.Clamp(lat, -90f, 90f);
+        lng = (lng + 180f) % 360f - 180f;
 
         lastmove = new Vector2(
             lat - previousLat,

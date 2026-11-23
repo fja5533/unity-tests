@@ -41,9 +41,10 @@ public class GameManager : MonoBehaviour {
     private int lastRenderedFace = -1;
     private double netOriginLatitude;
     private double netOriginLongitude;
+    private int netOriginFace = -1;
+    private Vector3 netOriginBarycentric;
     private OsmTileMap osmTileMap;
     private bool markerScaleInitialized;
-    private float nextTriangleUpdateTime;
 
     private GeoTriangle GetCachedTriangle(long id)
     {
@@ -113,33 +114,14 @@ public class GameManager : MonoBehaviour {
         netOriginLatitude = latitude;
         netOriginLongitude = longitude;
 
-        if (!grid.TryGetGpsFace(
+        playerMarker.SetActive(true);
+        playerMarker.transform.position =
+            new Vector3(0f, 0f, -1f);
+
+        RenderTriangleMercator(
+            triangle,
             latitude,
             longitude,
-            out int gpsFace,
-            out Vector3 gpsBarycentric))
-        {
-            playerMarker.SetActive(false);
-            return;
-        }
-
-        playerMarker.SetActive(true);
-
-        int rootFace = grid.GetTriangleFace(triangle.Id);
-        BuildFaceNet(rootFace);
-        OrientNetToNorth(
-            rootFace,
-            gpsBarycentric,
-            latitude,
-            longitude);
-
-        Vector2 markerPosition =
-            MapBarycentric(gpsBarycentric, gpsFace);
-        lastRenderedFace = rootFace;
-
-        RenderTriangleOnNet(
-            triangle,
-            markerPosition,
             true);
 
         long[] neighbors =
@@ -156,14 +138,12 @@ public class GameManager : MonoBehaviour {
 
             GeoTriangle neighbor = GetCachedTriangle(id);
 
-            RenderTriangleOnNet(
+            RenderTriangleMercator(
                 neighbor,
-                markerPosition,
+                latitude,
+                longitude,
                 false);
         }
-
-        playerMarker.transform.position =
-            new Vector3(0f, 0f, -1f);
 
         if (!markerScaleInitialized)
         {
@@ -485,28 +465,113 @@ public class GameManager : MonoBehaviour {
         double latitude,
         double longitude)
     {
-        Vector2 playerOffset =
-            OsmTileMap.GetUnityOffset(
-                originLatitude,
-                originLongitude,
+        Vector2 offset =
+            MercatorProjection.Project(
                 latitude,
                 longitude,
-                16);
-
+                originLatitude,
+                originLongitude);
         Vector3 shift =
             new Vector3(
-                -playerOffset.x,
-                -playerOffset.y,
+                -offset.x,
+                -offset.y,
                 0f);
 
         foreach (GameObject triangleObject in
                  renderedTriangles.Values)
         {
-            triangleObject.transform.position = shift;
+            triangleObject.transform.position =
+                new Vector3(
+                    shift.x,
+                    shift.y,
+                    0f);
         }
 
         playerMarker.transform.position =
             new Vector3(0f, 0f, -1f);
+    }
+
+    private void RenderTriangleMercator(
+        GeoTriangle triangle,
+        double originLatitude,
+        double originLongitude,
+        bool isCurrent)
+    {
+        if (trianglePrefab == null)
+        {
+            Debug.LogError(
+                "Triangle Prefab has not been assigned!");
+            return;
+        }
+
+        Vector2 a =
+            ProjectTrianglePoint(
+                triangle.A,
+                originLatitude,
+                originLongitude);
+        Vector2 b =
+            ProjectTrianglePoint(
+                triangle.B,
+                originLatitude,
+                originLongitude);
+        Vector2 c =
+            ProjectTrianglePoint(
+                triangle.C,
+                originLatitude,
+                originLongitude);
+
+        if (!IsFinite(a) ||
+            !IsFinite(b) ||
+            !IsFinite(c))
+        {
+            return;
+        }
+
+        GameObject obj =
+            Instantiate(trianglePrefab);
+        obj.transform.position =
+            Vector3.zero;
+
+        TriangleRenderer renderer =
+            obj.GetComponent<TriangleRenderer>();
+
+        renderer.Initialize(
+            a,
+            b,
+            c,
+            isCurrent
+                ? Color.yellow
+                : Color.gray);
+
+        renderedTriangles[
+            triangle.Id] = obj;
+    }
+
+    private static Vector2 ProjectTrianglePoint(
+        Vector3 direction,
+        double originLatitude,
+        double originLongitude)
+    {
+        MercatorProjection.DirectionToGps(
+            direction,
+            out double latitude,
+            out double longitude);
+
+        return MercatorProjection.Project(
+            latitude,
+            longitude,
+            originLatitude,
+            originLongitude);
+    }
+
+    private static bool IsFinite(
+        Vector2 point)
+    {
+        return
+            !float.IsNaN(point.x) &&
+            !float.IsInfinity(point.x) &&
+            !float.IsNaN(point.y) &&
+            !float.IsInfinity(point.y);
     }
 
     // Update is called once per frame
@@ -518,19 +583,14 @@ public class GameManager : MonoBehaviour {
             osmTileMap.SetLocation(gps.lat, gps.lng);
         }
 
-        if (Time.unscaledTime <
-            nextTriangleUpdateTime)
+        if (renderedTriangles.Count > 0)
         {
             ShiftTriangleNet(
                 netOriginLatitude,
                 netOriginLongitude,
                 gps.lat,
                 gps.lng);
-            return;
         }
-
-        nextTriangleUpdateTime =
-            Time.unscaledTime + 0.05f;
 
             long triangleId = grid.FindTriangle(
                 gps.lat,

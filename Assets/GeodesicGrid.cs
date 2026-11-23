@@ -13,7 +13,6 @@ public class GeodesicGrid
 
     private readonly Dictionary<int, List<long>> faceTriangles = new();
     private readonly Dictionary<long, long[]> onDemandNeighborsCache = new();
-
     public int Frequency { get; }
     public float FaceEdgeMeters { get; }
 
@@ -555,6 +554,8 @@ private void BuildFace(
         out int face,
         out Vector3 barycentric)
     {
+        latitude = Math.Max(-90.0, Math.Min(90.0, latitude));
+        longitude = NormalizeLongitude(longitude);
         Vector3 direction = ToDirection(latitude, longitude);
 
         for (face = 0; face < 20; face++)
@@ -630,77 +631,128 @@ private void BuildFace(
         return new Vector3(aWeight, bWeight, cWeight);
     }
 
+    public bool TryGetLattice(
+        double latitude,
+        double longitude,
+        out int face,
+        out int i,
+        out int j,
+        out bool second,
+        out Vector3 barycentric)
+    {
+        latitude = Math.Max(-90.0, Math.Min(90.0, latitude));
+        longitude = NormalizeLongitude(longitude);
+
+        Vector3 direction = ToDirection(latitude, longitude);
+        face = -1;
+        i = 0;
+        j = 0;
+        second = false;
+        barycentric = Vector3.zero;
+
+        for (int candidateFace = 0;
+             candidateFace < 20;
+             candidateFace++)
+        {
+            Vector3 a =
+                baseVertices[
+                    baseFaces[candidateFace, 0]];
+            Vector3 b =
+                baseVertices[
+                    baseFaces[candidateFace, 1]];
+            Vector3 c =
+                baseVertices[
+                    baseFaces[candidateFace, 2]];
+
+            if (!RayIntersectsTrianglePoint(
+                direction,
+                a,
+                b,
+                c,
+                out Vector3 point))
+            {
+                continue;
+            }
+
+            barycentric =
+                GetBarycentric(
+                    point,
+                    candidateFace);
+
+            double u =
+                QuantizeBarycentric(
+                    Mathf.Clamp01(
+                        barycentric.y)) *
+                Frequency;
+            double v =
+                QuantizeBarycentric(
+                    Mathf.Clamp01(
+                        barycentric.z)) *
+                Frequency;
+
+            i = Mathf.Clamp(
+                Mathf.FloorToInt(
+                    (float)u),
+                0,
+                Frequency - 1);
+            j = Mathf.Clamp(
+                Mathf.FloorToInt(
+                    (float)v),
+                0,
+                Frequency - 1);
+
+            if (i + j >= Frequency)
+            {
+                j = Frequency - i - 1;
+            }
+
+            j = Mathf.Max(0, j);
+
+            double localU =
+                u - i;
+            double localV =
+                v - j;
+
+            const double diagonalEpsilon =
+                0.0000001;
+
+            second =
+                localU + localV >
+                1.0 + diagonalEpsilon &&
+                i + j + 1 < Frequency;
+
+            face = candidateFace;
+            return true;
+        }
+
+        return false;
+    }
+
     public long FindTriangle(double latitude, double longitude)
     {
+        latitude = Math.Max(-90.0, Math.Min(90.0, latitude));
+        longitude = NormalizeLongitude(longitude);
         Vector3 direction = ToDirection(latitude, longitude);
 
         if (Frequency > 100)
         {
-            for (int face = 0; face < 20; face++)
+            if (!TryGetLattice(
+                latitude,
+                longitude,
+                out int face,
+                out int i,
+                out int j,
+                out bool second,
+                out _))
             {
-                Vector3 a =
-                    baseVertices[baseFaces[face, 0]];
-                Vector3 b =
-                    baseVertices[baseFaces[face, 1]];
-                Vector3 c =
-                    baseVertices[baseFaces[face, 2]];
-
-                if (!RayIntersectsTrianglePoint(
-                    direction,
-                    a,
-                    b,
-                    c,
-                    out Vector3 point))
-                {
-                    continue;
-                }
-
-                Vector3 barycentric =
-                    GetBarycentric(point, face);
-
-                float u =
-                    Mathf.Clamp01(barycentric.y) * Frequency;
-                float v =
-                    Mathf.Clamp01(barycentric.z) * Frequency;
-                int i =
-                    Mathf.Clamp(
-                        Mathf.FloorToInt(u),
-                        0,
-                        Frequency - 1);
-                int j =
-                    Mathf.Clamp(
-                        Mathf.FloorToInt(v),
-                        0,
-                        Frequency - i - 1);
-
-                bool second =
-                    (u - i) + (v - j) > 1f;
-
-                if (second && i + j >= Frequency - 1)
-                    second = false;
-
-                long id =
-                    MakeStreamingTriangleId(
-                        face,
-                        i,
-                        j,
-                        second);
-
-                GeoTriangle triangle =
-                    BuildOnDemandTriangle(id);
-
-                if (triangle != null &&
-                    RayIntersectsTriangle(
-                        direction,
-                        triangle.A,
-                        triangle.B,
-                        triangle.C))
-                {
-                    return id;
-                }
+                return -1;
             }
 
-            return -1;
+            return MakeStreamingTriangleId(
+                face,
+                i,
+                j,
+                second);
         }
 
         // Find the original icosahedron face hit by the GPS ray.
@@ -746,6 +798,24 @@ private void BuildFace(
         ).normalized;
     }
 
+    private static float QuantizeBarycentric(float value)
+    {
+        const float precision =
+            100000000f;
+        return Mathf.Round(value * precision) /
+            precision;
+    }
+
+    private static double NormalizeLongitude(double longitude)
+    {
+        longitude %= 360.0;
+        if (longitude > 180.0)
+            longitude -= 360.0;
+        else if (longitude < -180.0)
+            longitude += 360.0;
+        return longitude;
+    }
+
     private static bool RayIntersectsTriangle(
         Vector3 direction,
         Vector3 a,
@@ -786,7 +856,9 @@ private void BuildFace(
 
         float u = Vector3.Dot(tvec, pvec) * invDet;
 
-        if (u < 0 || u > 1)
+        const float edgeEpsilon = 0.000001f;
+
+        if (u < -edgeEpsilon || u > 1f + edgeEpsilon)
         {
             point = Vector3.zero;
             return false;
@@ -796,7 +868,7 @@ private void BuildFace(
 
         float v = Vector3.Dot(direction, qvec) * invDet;
 
-        if (v < 0 || u + v > 1)
+        if (v < -edgeEpsilon || u + v > 1f + edgeEpsilon)
         {
             point = Vector3.zero;
             return false;
