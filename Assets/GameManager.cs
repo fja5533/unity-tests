@@ -34,21 +34,16 @@ public class GameManager : MonoBehaviour {
 
     private readonly Dictionary<long, GameObject> renderedTriangles = new();
 
-    private const float MapScale = 0.001f;
-
     private readonly Dictionary<long, GeoTriangle> triangleCache = new();
     private readonly Vector2[,] facePositions = new Vector2[20, 3];
     private float netFaceSideUnity = 10f;
     private long lastRenderedTriangleId = -1;
+    private int lastRenderedFace = -1;
     private double netOriginLatitude;
     private double netOriginLongitude;
     private OsmTileMap osmTileMap;
     private bool markerScaleInitialized;
-
-    private Vector3 mapEast;
-    private Vector3 mapNorth;
-    private Vector3 mapOrigin;
-    private bool mapBasisInitialized;
+    private float nextTriangleUpdateTime;
 
     private GeoTriangle GetCachedTriangle(long id)
     {
@@ -61,66 +56,6 @@ public class GameManager : MonoBehaviour {
         return triangle;
     }
 
-    private void InitializeMapBasis(
-    double latitude,
-    double longitude)
-{
-    GeoProjection.GetBasis(
-        latitude,
-        longitude,
-        out mapOrigin,
-        out mapEast,
-        out mapNorth
-    );
-
-    mapBasisInitialized = true;
-}
-
-    
-    private void RenderTriangle(
-        GeoTriangle triangle,
-        Vector3 origin,
-        Vector3 east,
-        Vector3 north,
-        bool isCurrent)
-    {
-         if (trianglePrefab == null)
-    {
-        Debug.LogError("Triangle Prefab has not been assigned!");
-        return;
-    }
-        Vector2 a = GeoProjection.Project(
-            triangle.A, origin, east, north, MapScale);
-
-        Vector2 b = GeoProjection.Project(
-            triangle.B, origin, east, north, MapScale);
-
-        Vector2 c = GeoProjection.Project(
-            triangle.C, origin, east, north, MapScale);
-
-        if (float.IsNaN(a.x) || float.IsNaN(a.y) ||
-            float.IsNaN(b.x) || float.IsNaN(b.y) ||
-            float.IsNaN(c.x) || float.IsNaN(c.y) ||
-            float.IsInfinity(a.x) || float.IsInfinity(a.y) ||
-            float.IsInfinity(b.x) || float.IsInfinity(b.y) ||
-            float.IsInfinity(c.x) || float.IsInfinity(c.y))
-        {
-            return;
-        }
-
-        GameObject obj = Instantiate(trianglePrefab);
-        obj.transform.position = Vector3.zero;
-
-        TriangleRenderer renderer =
-            obj.GetComponent<TriangleRenderer>();
-
-        renderer.Initialize(
-            a, b, c,
-            isCurrent ? Color.yellow : Color.gray
-        );
-
-        renderedTriangles[triangle.Id] = obj;
-    }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -156,16 +91,14 @@ public class GameManager : MonoBehaviour {
         osmTileMap = gameObject.AddComponent<OsmTileMap>();
         osmTileMap.Configure(
             zoom: 16,
-            tileRadius: 3,
-            unityPerMeter:
-                1f / 611.496f);
+            tileRadius: 3);
     }
 
     private void ClearRenderedTriangles()
 {
     foreach (GameObject obj in renderedTriangles.Values)
     {
-        Destroy(obj);
+            Destroy(obj);
     }
 
     renderedTriangles.Clear();
@@ -202,6 +135,7 @@ public class GameManager : MonoBehaviour {
 
         Vector2 markerPosition =
             MapBarycentric(gpsBarycentric, gpsFace);
+        lastRenderedFace = rootFace;
 
         RenderTriangleOnNet(
             triangle,
@@ -584,6 +518,20 @@ public class GameManager : MonoBehaviour {
         {
             osmTileMap.SetLocation(gps.lat, gps.lng);
         }
+
+        if (Time.unscaledTime <
+            nextTriangleUpdateTime)
+        {
+            ShiftTriangleNet(
+                netOriginLatitude,
+                netOriginLongitude,
+                gps.lat,
+                gps.lng);
+            return;
+        }
+
+        nextTriangleUpdateTime =
+            Time.unscaledTime + 0.05f;
 
             long triangleId = grid.FindTriangle(
                 gps.lat,

@@ -15,7 +15,6 @@ public class OsmTileMap : MonoBehaviour
 
     private int zoom = 14;
     private int tileRadius = 3;
-    private float unityPerMeter = 1f;
     private const float UnityUnitsPerOsmTile = 1f;
 
     private double latitude;
@@ -25,12 +24,10 @@ public class OsmTileMap : MonoBehaviour
 
     public void Configure(
         int zoom,
-        int tileRadius,
-        float unityPerMeter)
+        int tileRadius)
     {
         this.zoom = Mathf.Clamp(zoom, 0, 19);
         this.tileRadius = Mathf.Max(1, tileRadius);
-        this.unityPerMeter = unityPerMeter;
 
         if (locationInitialized)
             RefreshTiles();

@@ -12,11 +12,10 @@ public class GeodesicGrid
     private readonly Dictionary<long, GeoTriangle> triangles = new();
 
     private readonly Dictionary<int, List<long>> faceTriangles = new();
+    private readonly Dictionary<long, long[]> onDemandNeighborsCache = new();
 
     public int Frequency { get; }
     public float FaceEdgeMeters { get; }
-    public float TileEdgeMeters { get; }
-    public float SubdivisionEdgeMeters { get; }
 
     public GeodesicGrid(
         Vector3[] vertices,
@@ -69,9 +68,6 @@ public class GeodesicGrid
             FaceEdgeMeters =
                 (faceB - faceA).magnitude;
         }
-
-        TileEdgeMeters = FaceEdgeMeters / frequency;
-        SubdivisionEdgeMeters = TileEdgeMeters;
     }
 
     // Quantized position key lets adjacent faces share vertices.
@@ -467,95 +463,75 @@ private void BuildFace(
         int j,
         bool second)
     {
+        long thisId =
+            MakeStreamingTriangleId(
+                face,
+                i,
+                j,
+                second);
+
+        if (onDemandNeighborsCache.TryGetValue(
+            thisId,
+            out long[] cached))
+        {
+            return cached;
+        }
+
         long[] neighbors = { -1L, -1L, -1L };
         int neighborIndex = 0;
 
-        Vector3[] thisVertices =
-            second
-                ? new[]
-                {
-                    GetGridPoint(face, i + 1, j),
-                    GetGridPoint(face, i + 1, j + 1),
-                    GetGridPoint(face, i, j + 1)
-                }
-                : new[]
-                {
-                    GetGridPoint(face, i, j),
-                    GetGridPoint(face, i + 1, j),
-                    GetGridPoint(face, i, j + 1)
-                };
-
-        for (int candidateI = i - 2;
-             candidateI <= i + 2;
-             candidateI++)
+        if (!second)
         {
-            for (int candidateJ = j - 2;
-                 candidateJ <= j + 2;
-                 candidateJ++)
-            {
-                if (candidateI < 0 ||
-                    candidateJ < 0 ||
-                    candidateI + candidateJ >= Frequency)
-                {
-                    continue;
-                }
-
-                for (int candidateSecond = 0;
-                     candidateSecond < 2;
-                     candidateSecond++)
-                {
-                    if (candidateI == i &&
-                        candidateJ == j &&
-                        candidateSecond == (second ? 1 : 0))
-                    {
-                        continue;
-                    }
-
-                    Vector3[] candidateVertices =
-                        candidateSecond != 0
-                            ? new[]
-                            {
-                                GetGridPoint(face, candidateI + 1, candidateJ),
-                                GetGridPoint(face, candidateI + 1, candidateJ + 1),
-                                GetGridPoint(face, candidateI, candidateJ + 1)
-                            }
-                            : new[]
-                            {
-                                GetGridPoint(face, candidateI, candidateJ),
-                                GetGridPoint(face, candidateI + 1, candidateJ),
-                                GetGridPoint(face, candidateI, candidateJ + 1)
-                            };
-
-                    int sharedVertices = 0;
-                    foreach (Vector3 a in thisVertices)
-                    {
-                        foreach (Vector3 b in candidateVertices)
-                        {
-                            if (a == b)
-                            {
-                                sharedVertices++;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (sharedVertices == 2)
-                    {
-                        neighbors[neighborIndex++] =
-                            MakeStreamingTriangleId(
-                                face,
-                                candidateI,
-                                candidateJ,
-                                candidateSecond != 0);
-
-                        if (neighborIndex == 3)
-                            return neighbors;
-                    }
-                }
-            }
+            TryAddNeighbor(neighbors, ref neighborIndex,
+                face, i, j, true);
+            TryAddNeighbor(neighbors, ref neighborIndex,
+                face, i, j - 1, true);
+            TryAddNeighbor(neighbors, ref neighborIndex,
+                face, i - 1, j, true);
+        }
+        else
+        {
+            TryAddNeighbor(neighbors, ref neighborIndex,
+                face, i, j, false);
+            TryAddNeighbor(neighbors, ref neighborIndex,
+                face, i + 1, j, false);
+            TryAddNeighbor(neighbors, ref neighborIndex,
+                face, i, j + 1, false);
         }
 
+        onDemandNeighborsCache[thisId] =
+            neighbors;
         return neighbors;
+    }
+
+    private void TryAddNeighbor(
+        long[] neighbors,
+        ref int neighborIndex,
+        int face,
+        int i,
+        int j,
+        bool second)
+    {
+        if (neighborIndex >= 3 ||
+            i < 0 ||
+            j < 0 ||
+            i + j >= Frequency)
+        {
+            return;
+        }
+
+        if (second &&
+            i + j + 1 >= Frequency)
+        {
+            return;
+        }
+
+        neighbors[neighborIndex++] =
+            MakeStreamingTriangleId(
+                face,
+                i,
+                j,
+                second);
     }
 
     private Vector3 GetGridPoint(
@@ -754,104 +730,6 @@ private void BuildFace(
         }
 
         return -1;
-    }
-
-    public long FindTriangle(
-        double latitude,
-        double longitude,
-        Vector3 origin,
-        Vector3 east,
-        Vector3 north)
-    {
-        Vector3 point = ToDirection(latitude, longitude) *
-            baseVertices[0].magnitude;
-
-        Vector2 projectedPoint = Project(
-            point,
-            origin,
-            east,
-            north);
-
-        if (float.IsNaN(projectedPoint.x) ||
-            float.IsNaN(projectedPoint.y))
-        {
-            return -1;
-        }
-
-        foreach (var triangleEntry in triangles)
-        {
-            GeoTriangle triangle = triangleEntry.Value;
-
-            Vector2 a = Project(triangle.A, origin, east, north);
-            Vector2 b = Project(triangle.B, origin, east, north);
-            Vector2 c = Project(triangle.C, origin, east, north);
-
-            if (PointInTriangle(projectedPoint, a, b, c))
-                return triangle.Id;
-        }
-
-        return -1;
-    }
-
-    private static Vector2 Project(
-        Vector3 point,
-        Vector3 origin,
-        Vector3 east,
-        Vector3 north)
-    {
-        Vector3 pointDirection = point.normalized;
-        Vector3 originDirection = origin.normalized;
-
-        float denominator =
-            Vector3.Dot(pointDirection, originDirection);
-
-        if (denominator <= 0.000001f)
-            return new Vector2(float.NaN, float.NaN);
-
-        float radius = origin.magnitude;
-
-        return new Vector2(
-            radius *
-                Vector3.Dot(pointDirection, east) /
-                denominator,
-            radius *
-                Vector3.Dot(pointDirection, north) /
-                denominator);
-    }
-
-    private static bool PointInTriangle(
-        Vector2 point,
-        Vector2 a,
-        Vector2 b,
-        Vector2 c)
-    {
-        if (float.IsNaN(point.x) || float.IsNaN(point.y) ||
-            float.IsNaN(a.x) || float.IsNaN(a.y) ||
-            float.IsNaN(b.x) || float.IsNaN(b.y) ||
-            float.IsNaN(c.x) || float.IsNaN(c.y) ||
-            float.IsInfinity(point.x) || float.IsInfinity(point.y) ||
-            float.IsInfinity(a.x) || float.IsInfinity(a.y) ||
-            float.IsInfinity(b.x) || float.IsInfinity(b.y) ||
-            float.IsInfinity(c.x) || float.IsInfinity(c.y))
-        {
-            return false;
-        }
-
-        float ab = (b.y - a.y) * (point.x - b.x) -
-                   (b.x - a.x) * (point.y - b.y);
-        float bc = (c.y - b.y) * (point.x - c.x) -
-                   (c.x - b.x) * (point.y - c.y);
-        float ca = (a.y - c.y) * (point.x - a.x) -
-                   (a.x - c.x) * (point.y - a.y);
-
-        const float epsilon = 0.000001f;
-
-        bool hasNegative =
-            ab < -epsilon || bc < -epsilon || ca < -epsilon;
-        bool hasPositive =
-            ab > epsilon || bc > epsilon || ca > epsilon;
-
-        return !(hasNegative && hasPositive);
     }
 
     private static Vector3 ToDirection(
