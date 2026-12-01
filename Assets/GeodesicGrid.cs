@@ -245,6 +245,7 @@ private void BuildFace(
 
             Vector3 position =
                 a + (b - a) * u + (c - a) * v;
+            position = position.normalized * radius;
 
             vertexIds[i, j] = GetOrAddVertex(
                 face, i, j, position);
@@ -390,6 +391,101 @@ private void BuildFace(
         return triangle;
     }
 
+    public long[] GetAdjacentTriangleIds(long triangleId)
+    {
+        GeoTriangle triangle = GetTriangle(triangleId);
+
+        return new[]
+        {
+            FindTriangleAcrossEdge(
+                triangleId,
+                triangle.A,
+                triangle.B,
+                triangle.C),
+            FindTriangleAcrossEdge(
+                triangleId,
+                triangle.B,
+                triangle.C,
+                triangle.A),
+            FindTriangleAcrossEdge(
+                triangleId,
+                triangle.C,
+                triangle.A,
+                triangle.B)
+        };
+    }
+
+    private long FindTriangleAcrossEdge(
+        long triangleId,
+        Vector3 edgeStart,
+        Vector3 edgeEnd,
+        Vector3 oppositeVertex)
+    {
+        Vector3 startDirection = edgeStart.normalized;
+        Vector3 endDirection = edgeEnd.normalized;
+        Vector3 edgeCross =
+            Vector3.Cross(
+                startDirection,
+                endDirection);
+        float edgeCrossMagnitude =
+            edgeCross.magnitude;
+        if (edgeCrossMagnitude <= 0.000000000001f)
+        {
+            throw new InvalidOperationException(
+                "Triangle edge has zero spherical length.");
+        }
+
+        Vector3 edgeNormal =
+            edgeCross / edgeCrossMagnitude;
+        float interiorSide =
+            Vector3.Dot(
+                edgeNormal,
+                oppositeVertex.normalized);
+
+        Vector3 midpoint =
+            (startDirection + endDirection).normalized;
+        float edgeAngleRadians =
+            Mathf.Atan2(
+                edgeCrossMagnitude,
+                Mathf.Clamp(
+                    Vector3.Dot(
+                        startDirection,
+                        endDirection),
+                    -1f,
+                    1f));
+        float offsetRadians =
+            Mathf.Min(
+                edgeAngleRadians * 0.1f,
+                0.01f);
+        Vector3 outsideDirection =
+            interiorSide > 0f
+                ? -edgeNormal
+                : edgeNormal;
+        Vector3 sampleDirection =
+            (midpoint * Mathf.Cos(offsetRadians) +
+             outsideDirection * Mathf.Sin(offsetRadians))
+            .normalized;
+
+        MercatorProjection.DirectionToGps(
+            sampleDirection,
+            out double latitude,
+            out double longitude);
+
+        long adjacentId =
+            FindTriangle(
+                latitude,
+                longitude);
+
+        if (adjacentId < 0 ||
+            adjacentId == triangleId)
+        {
+            throw new InvalidOperationException(
+                "Could not locate the triangle across a shared edge.");
+        }
+
+        return adjacentId;
+    }
+
     public int GetTriangleFace(long triangleId)
     {
         return GetTriangle(triangleId).Face;
@@ -425,12 +521,14 @@ private void BuildFace(
         Vector3 a = baseVertices[baseFaces[face, 0]];
         Vector3 b = baseVertices[baseFaces[face, 1]];
         Vector3 c = baseVertices[baseFaces[face, 2]];
+        float radius = a.magnitude;
 
         Vector3 GridPoint(int gridI, int gridJ)
         {
             float u = (float)gridI / Frequency;
             float v = (float)gridJ / Frequency;
-            return a + (b - a) * u + (c - a) * v;
+            return (a + (b - a) * u + (c - a) * v).normalized *
+                radius;
         }
 
         Vector3 pointA;

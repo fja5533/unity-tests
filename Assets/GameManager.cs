@@ -34,29 +34,13 @@ public class GameManager : MonoBehaviour {
 
     private readonly Dictionary<long, GameObject> renderedTriangles = new();
 
-    private readonly Dictionary<long, GeoTriangle> triangleCache = new();
     private readonly Vector2[,] facePositions = new Vector2[20, 3];
     private float netFaceSideUnity = 10f;
     private OsmTileMap osmTileMap;
     private bool markerScaleInitialized;
-    private LambertAzimuthalGrid lattice;
-    private long lastRenderedLatticeId = -1;
-    private EqualAreaGrid equalAreaGrid;
-    private double latticeOriginLatitude;
-    private double latticeOriginLongitude;
-    private Vector2 fixedLatticeAnchor;
-
-    private GeoTriangle GetCachedTriangle(long id)
-    {
-        if (!triangleCache.TryGetValue(id, out var triangle))
-        {
-            triangle = grid.GetTriangle(id);
-            triangleCache[id] = triangle;
-        }
-
-        return triangle;
-    }
-
+    private long lastRenderedTriangleId = -1;
+    private double lastLatitude;
+    private double lastLongitude;
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -85,23 +69,6 @@ public class GameManager : MonoBehaviour {
             vertices[i] = vertices[i].normalized;
 
         grid = new GeodesicGrid(vertices, GetIcosahedronFaces(), 13400);
-        TestScript gps =
-            player.GetComponent<TestScript>();
-        lattice = new LambertAzimuthalGrid();
-        lattice.Configure(
-            gps.lat,
-            gps.lng,
-            500f);
-        equalAreaGrid =
-            new EqualAreaGrid();
-        equalAreaGrid.Configure(
-            gps.lat,
-            gps.lng,
-            500f);
-        latticeOriginLatitude =
-            gps.lat;
-        latticeOriginLongitude =
-            gps.lng;
         const float OsmTileMetersAtZoom16 = 611.496f;
         netFaceSideUnity =
             grid.FaceEdgeMeters /
@@ -127,9 +94,131 @@ public class GameManager : MonoBehaviour {
         double latitude,
         double longitude)
     {
-        RenderFixedLattice(
+        ClearRenderedTriangles();
+
+        playerMarker.SetActive(true);
+        playerMarker.transform.position =
+            new Vector3(0f, 0f, -1f);
+
+        if (!markerScaleInitialized)
+        {
+            const float markerScale = 0.004f;
+            playerMarker.transform.localScale =
+                new Vector3(
+                    markerScale,
+                    markerScale,
+                    1f);
+            markerScaleInitialized = true;
+        }
+
+        RenderIcosahedronTriangle(
+            triangle,
             latitude,
-            longitude);
+            longitude,
+            true);
+
+        HashSet<long> renderedIds = new()
+        {
+            triangle.Id
+        };
+        foreach (long neighborId in
+                 grid.GetAdjacentTriangleIds(triangle.Id))
+        {
+            if (!renderedIds.Add(neighborId))
+                continue;
+
+            RenderIcosahedronTriangle(
+                grid.GetTriangle(neighborId),
+                latitude,
+                longitude,
+                false);
+        }
+    }
+
+    private void RenderIcosahedronTriangle(
+        GeoTriangle triangle,
+        double latitude,
+        double longitude,
+        bool isCurrent)
+    {
+        if (trianglePrefab == null)
+        {
+            Debug.LogError(
+                "Triangle Prefab has not been assigned!");
+            return;
+        }
+
+        MercatorProjection.DirectionToGps(
+            triangle.A,
+            out double latitudeA,
+            out double longitudeA);
+        MercatorProjection.DirectionToGps(
+            triangle.B,
+            out double latitudeB,
+            out double longitudeB);
+        MercatorProjection.DirectionToGps(
+            triangle.C,
+            out double latitudeC,
+            out double longitudeC);
+
+        Vector2 a =
+            MercatorProjection.Project(
+                latitudeA,
+                longitudeA,
+                latitude,
+                longitude);
+        Vector2 b =
+            MercatorProjection.Project(
+                latitudeB,
+                longitudeB,
+                latitude,
+                longitude);
+        Vector2 c =
+            MercatorProjection.Project(
+                latitudeC,
+                longitudeC,
+                latitude,
+                longitude);
+
+        float signedArea =
+            (b.x - a.x) * (c.y - a.y) -
+            (b.y - a.y) * (c.x - a.x);
+        if (signedArea < 0f)
+        {
+            Vector2 point = b;
+            b = c;
+            c = point;
+        }
+
+        GameObject obj = Instantiate(trianglePrefab);
+        obj.transform.position = Vector3.zero;
+
+        TriangleRenderer renderer =
+            obj.GetComponent<TriangleRenderer>();
+        renderer.Initialize(
+            a,
+            b,
+            c,
+            isCurrent
+                ? Color.yellow
+                : Color.gray);
+
+        renderedTriangles[triangle.Id] = obj;
+    }
+
+    private void ShiftRenderedTriangles(Vector2 offset)
+    {
+        Vector3 translation =
+            new Vector3(
+                offset.x,
+                offset.y,
+                0f);
+
+        foreach (GameObject triangle in
+                 renderedTriangles.Values)
+        {
+            triangle.transform.position += translation;
+        }
     }
 
     private void BuildFaceNet(int rootFace)
@@ -438,207 +527,6 @@ public class GameManager : MonoBehaviour {
         renderedTriangles[triangle.Id] = obj;
     }
 
-    private void RenderFixedLattice(
-        double latitude,
-        double longitude)
-    {
-        ClearRenderedTriangles();
-
-        playerMarker.SetActive(true);
-        playerMarker.transform.position =
-            new Vector3(0f, 0f, -1f);
-
-        if (!markerScaleInitialized)
-        {
-            const float markerScale =
-                0.004f;
-            playerMarker.transform.localScale =
-                new Vector3(
-                    markerScale,
-                    markerScale,
-                    1f);
-            markerScaleInitialized =
-                true;
-        }
-
-        Vector3 latticePosition =
-            equalAreaGrid.GetLatticePosition(
-                latitude,
-                longitude);
-        int i =
-            (int)latticePosition.x;
-        int j =
-            (int)latticePosition.y;
-        bool second =
-            latticePosition.z >
-            0.5f;
-
-        Vector2 anchor =
-            equalAreaGrid.GetPlayerRelativePoint(
-                latitude,
-                longitude);
-
-        RenderFixedTriangle(
-            i,
-            j,
-            second,
-            anchor,
-            true);
-
-        for (int neighborIndex = 0;
-             neighborIndex < 3;
-             neighborIndex++)
-        {
-            GetEqualAreaNeighbor(
-                i,
-                j,
-                second,
-                neighborIndex,
-                out int neighborI,
-                out int neighborJ,
-                out bool neighborSecond);
-
-            RenderFixedTriangle(
-                neighborI,
-                neighborJ,
-                neighborSecond,
-                anchor,
-                false);
-        }
-    }
-
-    private void GetEqualAreaNeighbor(
-        int i,
-        int j,
-        bool second,
-        int neighborIndex,
-        out int neighborI,
-        out int neighborJ,
-        out bool neighborSecond)
-    {
-        neighborI = i;
-        neighborJ = j;
-        neighborSecond = second;
-
-        if (!second)
-        {
-            switch (neighborIndex)
-            {
-                case 0:
-                    neighborSecond = true;
-                    break;
-                case 1:
-                    neighborJ = j - 1;
-                    neighborSecond = true;
-                    break;
-                case 2:
-                    neighborI = i - 1;
-                    neighborSecond = true;
-                    break;
-            }
-        }
-        else
-        {
-            switch (neighborIndex)
-            {
-                case 0:
-                    neighborSecond = false;
-                    break;
-                case 1:
-                    neighborI = i + 1;
-                    neighborSecond = false;
-                    break;
-                case 2:
-                    neighborJ = j + 1;
-                    neighborSecond = false;
-                    break;
-            }
-        }
-    }
-
-    private void RenderFixedTriangle(
-        int i,
-        int j,
-        bool second,
-        Vector2 anchor,
-        bool isCurrent)
-    {
-        if (trianglePrefab == null)
-        {
-            Debug.LogError(
-                "Triangle Prefab has not been assigned!");
-            return;
-        }
-
-        Vector2 a =
-            equalAreaGrid.GetTrianglePoint(
-                i,
-                j,
-                second,
-                0);
-        Vector2 b =
-            equalAreaGrid.GetTrianglePoint(
-                i,
-                j,
-                second,
-                1);
-        Vector2 c =
-            equalAreaGrid.GetTrianglePoint(
-                i,
-                j,
-                second,
-                2);
-
-        GameObject obj =
-            Instantiate(trianglePrefab);
-        obj.transform.position =
-            Vector3.zero;
-
-        TriangleRenderer renderer =
-            obj.GetComponent<TriangleRenderer>();
-        renderer.Initialize(
-            a,
-            b,
-            c,
-            isCurrent
-                ? Color.yellow
-                : Color.gray);
-
-        long key =
-            LambertAzimuthalGrid.EncodeTriangleId(
-                i,
-                j,
-                second);
-        renderedTriangles[key] =
-            obj;
-    }
-
-    private void ShiftFixedLattice(
-        double latitude,
-        double longitude)
-    {
-        Vector2 currentAnchor =
-            equalAreaGrid.GetPlayerRelativePoint(
-                latitude,
-                longitude);
-
-        foreach (GameObject triangleObject in
-                 renderedTriangles.Values)
-        {
-            triangleObject.transform.position =
-                new Vector3(
-                    -currentAnchor.x,
-                    -currentAnchor.y,
-                    0f);
-        }
-
-        playerMarker.transform.position =
-            new Vector3(
-                0f,
-                0f,
-                -1f);
-    }
-
     // Update is called once per frame
     void Update()
     {
@@ -648,27 +536,41 @@ public class GameManager : MonoBehaviour {
             osmTileMap.SetLocation(gps.lat, gps.lng);
         }
 
-        long latticeId =
-            equalAreaGrid.GetTriangleId(
+        long triangleId =
+            grid.FindTriangle(
                 gps.lat,
                 gps.lng);
 
-        if (renderedTriangles.Count == 0 ||
-            latticeId !=
-            lastRenderedLatticeId)
+        if (triangleId < 0)
         {
-            lastRenderedLatticeId =
-                latticeId;
-            RenderFixedLattice(
+            Debug.LogError(
+                "Could not locate the player's icosahedron triangle.");
+            return;
+        }
+
+        if (triangleId != lastRenderedTriangleId)
+        {
+            lastRenderedTriangleId =
+                triangleId;
+            RenderNeighborhood(
+                grid.GetTriangle(triangleId),
                 gps.lat,
                 gps.lng);
         }
         else
         {
-            ShiftFixedLattice(
-                gps.lat,
-                gps.lng);
+            Vector2 previousPlayerOffset =
+                MercatorProjection.Project(
+                    lastLatitude,
+                    lastLongitude,
+                    gps.lat,
+                    gps.lng);
+            ShiftRenderedTriangles(
+                previousPlayerOffset);
         }
+
+        lastLatitude = gps.lat;
+        lastLongitude = gps.lng;
     }
     private int[,] GetIcosahedronFaces()
     {
