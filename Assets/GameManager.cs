@@ -47,6 +47,7 @@ public class GameManager : MonoBehaviour
     private double netOriginLongitude;
     private bool markerScaleInitialized;
     private float playerHeadingDegrees;
+    private bool isTopDownView;
 
     private void Awake()
     {
@@ -340,6 +341,7 @@ public class GameManager : MonoBehaviour
     private void Update()
     {
         UpdateMapRotation();
+        UpdateViewModeToggle();
 
         TestScript gps = player.GetComponent<TestScript>();
         if (osmTileMap != null)
@@ -388,6 +390,19 @@ public class GameManager : MonoBehaviour
         UpdateCameraView();
     }
 
+    private void UpdateViewModeToggle()
+    {
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard == null ||
+            !keyboard.spaceKey.wasPressedThisFrame)
+        {
+            return;
+        }
+
+        isTopDownView = !isTopDownView;
+        UpdateCameraView();
+    }
+
     private void UpdateCameraView()
     {
         if (mapCamera == null)
@@ -396,7 +411,8 @@ public class GameManager : MonoBehaviour
         float headingRadians =
             playerHeadingDegrees * Mathf.Deg2Rad;
         float tiltRadians =
-            IsometricViewTiltDegrees * Mathf.Deg2Rad;
+            (isTopDownView ? 0f : IsometricViewTiltDegrees) *
+            Mathf.Deg2Rad;
         Vector3 headingDirection = new Vector3(
             Mathf.Sin(headingRadians),
             Mathf.Cos(headingRadians),
