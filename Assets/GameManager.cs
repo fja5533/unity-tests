@@ -58,7 +58,7 @@ public class GameManager : MonoBehaviour
         renderedTriangles.Clear();
     }
 
-    private void RenderNeighborhood(
+    private void RenderCurrentCell(
         GeoTriangle triangle,
         double latitude,
         double longitude)
@@ -77,27 +77,6 @@ public class GameManager : MonoBehaviour
             ToVector2(triangle.B),
             ToVector2(triangle.C),
             true);
-
-        long[] neighbors =
-        {
-            triangle.NeighborA,
-            triangle.NeighborB,
-            triangle.NeighborC
-        };
-
-        foreach (long neighborId in neighbors)
-        {
-            GeoTriangle neighbor = mapGrid.GetTriangle(
-                neighborId,
-                latitude,
-                longitude);
-            RenderProjectedTriangle(
-                neighbor,
-                ToVector2(neighbor.A),
-                ToVector2(neighbor.B),
-                ToVector2(neighbor.C),
-                false);
-        }
 
         if (!markerScaleInitialized)
         {
@@ -153,7 +132,8 @@ public class GameManager : MonoBehaviour
             a,
             b,
             c,
-            isCurrent ? Color.yellow : Color.gray);
+            isCurrent ? Color.white : Color.gray,
+            isCurrent);
 
         renderedTriangles[triangle.Id] = obj;
     }
@@ -196,7 +176,7 @@ public class GameManager : MonoBehaviour
                 triangleId,
                 gps.lat,
                 gps.lng);
-            RenderNeighborhood(
+            RenderCurrentCell(
                 triangle,
                 gps.lat,
                 gps.lng);
