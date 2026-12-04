@@ -78,29 +78,6 @@ public static class MercatorProjection
             tileCount;
     }
 
-    public static void DirectionToGps(
-        Vector3 direction,
-        out double latitude,
-        out double longitude)
-    {
-        direction.Normalize();
-
-        latitude =
-            Math.Asin(
-                Math.Max(
-                    -1.0,
-                    Math.Min(
-                        1.0,
-                        (double)direction.y))) *
-            Mathf.Rad2Deg;
-
-        longitude =
-            Math.Atan2(
-                (double)direction.z,
-                (double)direction.x) *
-            Mathf.Rad2Deg;
-    }
-
     private static double NormalizeLongitude(
         double longitude)
     {
@@ -247,7 +224,6 @@ public sealed class MercatorTriangleGrid
         return new GeoTriangle
         {
             Id = triangleId,
-            Face = 0,
             A = a,
             B = b,
             C = c,

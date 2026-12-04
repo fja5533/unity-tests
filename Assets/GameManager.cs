@@ -1,18 +1,35 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-public class GameManager : MonoBehaviour {
+public class GameManager : MonoBehaviour
+{
     private static GameManager _instance;
-    public static GameManager Instance {
-        get {
-            if(_instance == null) {
+
+    public static GameManager Instance
+    {
+        get
+        {
+            if (_instance == null)
                 Debug.LogError("GameManager is null");
-            }
+
             return _instance;
         }
     }
-    void Awake()
+
+    public GameObject player;
+    public GameObject trianglePrefab;
+    public GameObject playerMarker;
+
+    private MercatorTriangleGrid mapGrid;
+    private OsmTileMap osmTileMap;
+    private readonly Dictionary<long, GameObject> renderedTriangles = new();
+    private long currentCellId = -1;
+    private long lastRenderedCellId = -1;
+    private double netOriginLatitude;
+    private double netOriginLongitude;
+    private bool markerScaleInitialized;
+
+    private void Awake()
     {
         if (_instance != null && _instance != this)
         {
@@ -24,74 +41,22 @@ public class GameManager : MonoBehaviour {
         DontDestroyOnLoad(gameObject);
     }
 
-    public GameObject player;
-
-    GeodesicGrid grid;
-    private MercatorTriangleGrid mapGrid;
-
-    public GameObject trianglePrefab;
-
-    public GameObject playerMarker;
-
-    private readonly Dictionary<long, GameObject> renderedTriangles = new();
-
-    private readonly Vector2[,] facePositions = new Vector2[20, 3];
-    private float netFaceSideUnity = 10f;
-    private long lastRenderedTriangleId = -1;
-    private int lastRenderedFace = -1;
-    private double netOriginLatitude;
-    private double netOriginLongitude;
-    private int netOriginFace = -1;
-    private Vector3 netOriginBarycentric;
-    private OsmTileMap osmTileMap;
-    private bool markerScaleInitialized;
-
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
-    void Start()
+    private void Start()
     {
-        float t = (1f + Mathf.Sqrt(5f)) / 2f;
-
-        Vector3[] vertices =
-        {
-            new(-1,  t,  0),
-            new( 1,  t,  0),
-            new(-1, -t,  0),
-            new( 1, -t,  0),
-
-            new( 0, -1,  t),
-            new( 0,  1,  t),
-            new( 0, -1, -t),
-            new( 0,  1, -t),
-
-            new( t,  0, -1),
-            new( t,  0,  1),
-            new(-t,  0, -1),
-            new(-t,  0,  1)
-        };
-
-        for (int i = 0; i < vertices.Length; i++)
-            vertices[i] = vertices[i].normalized;
-
-        grid = new GeodesicGrid(vertices, GetIcosahedronFaces(), 13400);
         mapGrid = new MercatorTriangleGrid(500.0);
-        netFaceSideUnity =
-            grid.FaceEdgeMeters /
-            (float)MercatorProjection.TileMetersAtZoom16;
         osmTileMap = gameObject.AddComponent<OsmTileMap>();
         osmTileMap.Configure(
-            zoom: 16,
+            zoom: MercatorProjection.Zoom,
             tileRadius: 3);
     }
 
     private void ClearRenderedTriangles()
-{
-    foreach (GameObject obj in renderedTriangles.Values)
     {
+        foreach (GameObject obj in renderedTriangles.Values)
             Destroy(obj);
-    }
 
-    renderedTriangles.Clear();
-}
+        renderedTriangles.Clear();
+    }
 
     private void RenderNeighborhood(
         GeoTriangle triangle,
@@ -106,6 +71,13 @@ public class GameManager : MonoBehaviour {
         playerMarker.transform.position =
             new Vector3(0f, 0f, -1f);
 
+        RenderProjectedTriangle(
+            triangle,
+            ToVector2(triangle.A),
+            ToVector2(triangle.B),
+            ToVector2(triangle.C),
+            true);
+
         long[] neighbors =
         {
             triangle.NeighborA,
@@ -113,347 +85,30 @@ public class GameManager : MonoBehaviour {
             triangle.NeighborC
         };
 
-        RenderProjectedTriangle(
-            triangle,
-            new Vector2(triangle.A.x, triangle.A.y),
-            new Vector2(triangle.B.x, triangle.B.y),
-            new Vector2(triangle.C.x, triangle.C.y),
-            true);
-
-        for (int i = 0; i < neighbors.Length; i++)
+        foreach (long neighborId in neighbors)
         {
-            if (neighbors[i] < 0)
-                continue;
-
             GeoTriangle neighbor = mapGrid.GetTriangle(
-                neighbors[i],
+                neighborId,
                 latitude,
                 longitude);
             RenderProjectedTriangle(
                 neighbor,
-                new Vector2(neighbor.A.x, neighbor.A.y),
-                new Vector2(neighbor.B.x, neighbor.B.y),
-                new Vector2(neighbor.C.x, neighbor.C.y),
+                ToVector2(neighbor.A),
+                ToVector2(neighbor.B),
+                ToVector2(neighbor.C),
                 false);
         }
 
         if (!markerScaleInitialized)
         {
             const float markerScale = 0.004f;
-            playerMarker.transform.localScale = new Vector3(markerScale, markerScale, 1);
+            playerMarker.transform.localScale =
+                new Vector3(markerScale, markerScale, 1f);
             markerScaleInitialized = true;
         }
     }
 
-    private void BuildFaceNet(int rootFace)
-    {
-        float side = netFaceSideUnity;
-        float height = side * Mathf.Sqrt(3f) * 0.5f;
-
-        for (int face = 0; face < 20; face++)
-        {
-            facePositions[face, 0] = Vector2.zero;
-            facePositions[face, 1] = Vector2.zero;
-            facePositions[face, 2] = Vector2.zero;
-        }
-
-        facePositions[rootFace, 0] = Vector2.zero;
-        facePositions[rootFace, 1] = new Vector2(side, 0f);
-        facePositions[rootFace, 2] =
-            new Vector2(side * 0.5f, height);
-
-        Queue<int> pending = new();
-        bool[] placed = new bool[20];
-        placed[rootFace] = true;
-        pending.Enqueue(rootFace);
-
-        while (pending.Count > 0)
-        {
-            int source = pending.Dequeue();
-
-            for (int target = 0; target < 20; target++)
-            {
-                if (placed[target])
-                    continue;
-
-                if (!TryPlaceAdjacentFace(
-                    source,
-                    target,
-                    placed,
-                    out bool placedFace))
-                {
-                    continue;
-                }
-
-                if (placedFace)
-                    pending.Enqueue(target);
-            }
-        }
-    }
-
-    private bool TryPlaceAdjacentFace(
-        int source,
-        int target,
-        bool[] placed,
-        out bool placedFace)
-    {
-        placedFace = false;
-
-        int sharedCornerCount = 0;
-        int sharedSourceA = -1;
-        int sharedSourceB = -1;
-        int sharedTargetA = -1;
-        int sharedTargetB = -1;
-
-        for (int sourceCorner = 0; sourceCorner < 3; sourceCorner++)
-        {
-            int sourceVertex =
-                grid.GetFaceVertexIndex(source, sourceCorner);
-
-            for (int targetCorner = 0; targetCorner < 3; targetCorner++)
-            {
-                int targetVertex =
-                    grid.GetFaceVertexIndex(target, targetCorner);
-
-                if (sourceVertex != targetVertex)
-                    continue;
-
-                if (sharedCornerCount == 0)
-                {
-                    sharedSourceA = sourceCorner;
-                    sharedTargetA = targetCorner;
-                }
-                else
-                {
-                    sharedSourceB = sourceCorner;
-                    sharedTargetB = targetCorner;
-                }
-
-                sharedCornerCount++;
-            }
-        }
-
-        if (sharedCornerCount != 2)
-            return false;
-
-        Vector2 sourceA =
-            facePositions[source, sharedSourceA];
-        Vector2 sourceB =
-            facePositions[source, sharedSourceB];
-
-        int targetOppositeCorner = -1;
-        for (int corner = 0; corner < 3; corner++)
-        {
-            if (corner != sharedTargetA &&
-                corner != sharedTargetB)
-            {
-                targetOppositeCorner = corner;
-                break;
-            }
-        }
-
-        int sourceOppositeCorner = -1;
-        for (int corner = 0; corner < 3; corner++)
-        {
-            if (corner != sharedSourceA &&
-                corner != sharedSourceB)
-            {
-                sourceOppositeCorner = corner;
-                break;
-            }
-        }
-
-        if (targetOppositeCorner < 0 ||
-            sourceOppositeCorner < 0)
-        {
-            return false;
-        }
-
-        facePositions[target, sharedTargetA] = sourceA;
-        facePositions[target, sharedTargetB] = sourceB;
-
-        Vector2 sourceOpposite =
-            facePositions[source, sourceOppositeCorner];
-        facePositions[target, targetOppositeCorner] =
-            ReflectAcrossLine(sourceOpposite, sourceA, sourceB);
-
-        placed[target] = true;
-        placedFace = true;
-        return true;
-    }
-
-    private static Vector2 ReflectAcrossLine(
-        Vector2 point,
-        Vector2 lineA,
-        Vector2 lineB)
-    {
-        Vector2 direction = (lineB - lineA).normalized;
-        Vector2 toPoint = point - lineA;
-        Vector2 projection =
-            lineA + direction * Vector2.Dot(toPoint, direction);
-
-        return projection * 2f - point;
-    }
-
-    private void OrientNetToNorth(
-        int face,
-        Vector3 faceBarycentric,
-        double latitude,
-        double longitude)
-    {
-        double lat = latitude * Mathf.Deg2Rad;
-        double lon = longitude * Mathf.Deg2Rad;
-
-        Vector3 northDirection = new Vector3(
-            (float)(-Math.Sin(lat) * Math.Cos(lon)),
-            (float)Math.Cos(lat),
-            (float)(-Math.Sin(lat) * Math.Sin(lon)));
-
-        Vector3 eastDirection = new Vector3(
-            (float)-Math.Sin(lon),
-            0f,
-            (float)Math.Cos(lon));
-
-        Vector3 a = grid.GetFaceVertex(face, 0);
-        Vector3 b = grid.GetFaceVertex(face, 1);
-        Vector3 c = grid.GetFaceVertex(face, 2);
-
-        Vector3 surfacePoint =
-            faceBarycentric.x * a +
-            faceBarycentric.y * b +
-            faceBarycentric.z * c;
-
-        const float NorthStepMeters = 100000f;
-        Vector3 tangentOffset =
-            northDirection.normalized *
-            NorthStepMeters;
-        Vector3 nextSurfacePoint =
-            surfacePoint + tangentOffset;
-
-        Vector3 nextBarycentric =
-            grid.GetFaceBarycentric(nextSurfacePoint, face);
-
-        Vector2 currentNetPoint =
-            MapBarycentric(faceBarycentric, face);
-        Vector2 nextNetPoint =
-            MapBarycentric(nextBarycentric, face);
-        Vector2 northInNet =
-            nextNetPoint - currentNetPoint;
-
-        if (northInNet.sqrMagnitude < 0.000001f)
-            return;
-
-        Vector3 eastSurfacePoint =
-            surfacePoint +
-            eastDirection.normalized *
-            NorthStepMeters;
-        Vector3 eastBarycentric =
-            grid.GetFaceBarycentric(
-                eastSurfacePoint,
-                face);
-        Vector2 eastNetPoint =
-            MapBarycentric(eastBarycentric, face);
-        Vector2 eastInNet =
-            eastNetPoint - currentNetPoint;
-
-        if (eastInNet.sqrMagnitude < 0.000001f)
-            return;
-
-        float rotation =
-            Mathf.PI * 0.5f -
-            Mathf.Atan2(northInNet.y, northInNet.x);
-
-        float cos = Mathf.Cos(rotation);
-        float sin = Mathf.Sin(rotation);
-
-        Vector2 eastAfterRotation =
-            new Vector2(
-                eastInNet.x * cos - eastInNet.y * sin,
-                eastInNet.x * sin + eastInNet.y * cos);
-        bool reflectEast =
-            eastAfterRotation.x < 0f;
-
-        for (int netFace = 0; netFace < 20; netFace++)
-        {
-            for (int corner = 0; corner < 3; corner++)
-            {
-                Vector2 point =
-                    facePositions[netFace, corner];
-                Vector2 rotated =
-                    new Vector2(
-                        point.x * cos - point.y * sin,
-                        point.x * sin + point.y * cos);
-
-                facePositions[netFace, corner] =
-                    reflectEast
-                        ? new Vector2(-rotated.x, rotated.y)
-                        : rotated;
-            }
-        }
-    }
-
-    private Vector2 MapBarycentric(
-        Vector3 barycentric,
-        int face)
-    {
-        Vector2 a = facePositions[face, 0];
-        Vector2 b = facePositions[face, 1];
-        Vector2 c = facePositions[face, 2];
-
-        return barycentric.x * a +
-               barycentric.y * b +
-               barycentric.z * c;
-    }
-
-    private void RenderTriangleOnNet(
-        GeoTriangle triangle,
-        Vector2 anchor,
-        bool isCurrent)
-    {
-        int face = triangle.Face;
-
-        Vector2 a =
-            MapBarycentric(
-                grid.GetFaceBarycentric(triangle.A, face),
-                face) -
-            anchor;
-
-        Vector2 b =
-            MapBarycentric(
-                grid.GetFaceBarycentric(triangle.B, face),
-                face) -
-            anchor;
-
-        Vector2 c =
-            MapBarycentric(
-                grid.GetFaceBarycentric(triangle.C, face),
-                face) -
-            anchor;
-
-        if (trianglePrefab == null)
-        {
-            Debug.LogError("Triangle Prefab has not been assigned!");
-            return;
-        }
-
-        GameObject obj = Instantiate(trianglePrefab);
-        obj.transform.position = Vector3.zero;
-
-        TriangleRenderer renderer =
-            obj.GetComponent<TriangleRenderer>();
-
-        renderer.Initialize(
-            a,
-            b,
-            c,
-            isCurrent ? Color.yellow : Color.gray);
-
-        renderedTriangles[triangle.Id] = obj;
-    }
-
     private void ShiftTriangleNet(
-        double originLatitude,
-        double originLongitude,
         double latitude,
         double longitude)
     {
@@ -461,23 +116,13 @@ public class GameManager : MonoBehaviour {
             MercatorProjection.Project(
                 latitude,
                 longitude,
-                originLatitude,
-                originLongitude);
+                netOriginLatitude,
+                netOriginLongitude);
         Vector3 shift =
-            new Vector3(
-                -offset.x,
-                -offset.y,
-                0f);
+            new Vector3(-offset.x, -offset.y, 0f);
 
-        foreach (GameObject triangleObject in
-                 renderedTriangles.Values)
-        {
-            triangleObject.transform.position =
-                new Vector3(
-                    shift.x,
-                    shift.y,
-                    0f);
-        }
+        foreach (GameObject triangleObject in renderedTriangles.Values)
+            triangleObject.transform.position = shift;
 
         playerMarker.transform.position =
             new Vector3(0f, 0f, -1f);
@@ -492,40 +137,33 @@ public class GameManager : MonoBehaviour {
     {
         if (trianglePrefab == null)
         {
-            Debug.LogError(
-                "Triangle Prefab has not been assigned!");
+            Debug.LogError("Triangle Prefab has not been assigned!");
             return;
         }
 
-        if (!IsFinite(a) ||
-            !IsFinite(b) ||
-            !IsFinite(c))
-        {
+        if (!IsFinite(a) || !IsFinite(b) || !IsFinite(c))
             return;
-        }
 
-        GameObject obj =
-            Instantiate(trianglePrefab);
-        obj.transform.position =
-            Vector3.zero;
+        GameObject obj = Instantiate(trianglePrefab);
+        obj.transform.position = Vector3.zero;
 
         TriangleRenderer renderer =
             obj.GetComponent<TriangleRenderer>();
-
         renderer.Initialize(
             a,
             b,
             c,
-            isCurrent
-                ? Color.yellow
-                : Color.gray);
+            isCurrent ? Color.yellow : Color.gray);
 
-        renderedTriangles[
-            triangle.Id] = obj;
+        renderedTriangles[triangle.Id] = obj;
     }
 
-    private static bool IsFinite(
-        Vector2 point)
+    private static Vector2 ToVector2(Vector3 point)
+    {
+        return new Vector2(point.x, point.y);
+    }
+
+    private static bool IsFinite(Vector2 point)
     {
         return
             !float.IsNaN(point.x) &&
@@ -534,84 +172,38 @@ public class GameManager : MonoBehaviour {
             !float.IsInfinity(point.y);
     }
 
-    // Update is called once per frame
-    void Update()
+    private void Update()
     {
         TestScript gps = player.GetComponent<TestScript>();
         if (osmTileMap != null)
-        {
             osmTileMap.SetLocation(gps.lat, gps.lng);
+
+        long triangleId = mapGrid.FindTriangle(gps.lat, gps.lng);
+        if (triangleId < 0)
+            return;
+
+        if (triangleId != currentCellId)
+        {
+            currentCellId = triangleId;
+            Debug.Log($"Current cell ID: {triangleId}");
         }
 
-        if (renderedTriangles.Count > 0)
+        if (renderedTriangles.Count == 0 ||
+            triangleId != lastRenderedCellId)
         {
-            ShiftTriangleNet(
-                netOriginLatitude,
-                netOriginLongitude,
+            lastRenderedCellId = triangleId;
+            GeoTriangle triangle = mapGrid.GetTriangle(
+                triangleId,
+                gps.lat,
+                gps.lng);
+            RenderNeighborhood(
+                triangle,
                 gps.lat,
                 gps.lng);
         }
-
-            long triangleId = mapGrid.FindTriangle(
-                gps.lat,
-                gps.lng);
-
-            if (triangleId < 0)
-                return;
-
-            if (renderedTriangles.Count == 0 ||
-                triangleId != lastRenderedTriangleId)
-            {
-                lastRenderedTriangleId = triangleId;
-                GeoTriangle triangle = mapGrid.GetTriangle(
-                    triangleId,
-                    gps.lat,
-                    gps.lng);
-                RenderNeighborhood(
-                    triangle,
-                    gps.lat,
-                    gps.lng);
-            }
-            else
-            {
-                ShiftTriangleNet(
-                    netOriginLatitude,
-                    netOriginLongitude,
-                    gps.lat,
-                    gps.lng);
-            }
-    }
-    private int[,] GetIcosahedronFaces()
-    {
-        return new int[,]
+        else
         {
-            // 5 faces around vertex 0
-            { 0, 11, 5 },
-            { 0, 5, 1 },
-            { 0, 1, 7 },
-            { 0, 7, 10 },
-            { 0, 10, 11 },
-
-            // 5 adjacent faces
-            { 1, 5, 9 },
-            { 5, 11, 4 },
-            { 11, 10, 2 },
-            { 10, 7, 6 },
-            { 7, 1, 8 },
-
-            // 5 faces around vertex 3
-            { 3, 9, 4 },
-            { 3, 4, 2 },
-            { 3, 2, 6 },
-            { 3, 6, 8 },
-            { 3, 8, 9 },
-
-            // 5 adjacent faces
-            { 4, 9, 5 },
-            { 2, 4, 11 },
-            { 6, 2, 10 },
-            { 8, 6, 7 },
-            { 9, 8, 1 }
-        };
+            ShiftTriangleNet(gps.lat, gps.lng);
+        }
     }
 }
