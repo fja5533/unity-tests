@@ -27,6 +27,7 @@ public class GameManager : MonoBehaviour {
     public GameObject player;
 
     GeodesicGrid grid;
+    private MercatorTriangleGrid mapGrid;
 
     public GameObject trianglePrefab;
 
@@ -34,7 +35,6 @@ public class GameManager : MonoBehaviour {
 
     private readonly Dictionary<long, GameObject> renderedTriangles = new();
 
-    private readonly Dictionary<long, GeoTriangle> triangleCache = new();
     private readonly Vector2[,] facePositions = new Vector2[20, 3];
     private float netFaceSideUnity = 10f;
     private long lastRenderedTriangleId = -1;
@@ -45,18 +45,6 @@ public class GameManager : MonoBehaviour {
     private Vector3 netOriginBarycentric;
     private OsmTileMap osmTileMap;
     private bool markerScaleInitialized;
-
-    private GeoTriangle GetCachedTriangle(long id)
-    {
-        if (!triangleCache.TryGetValue(id, out var triangle))
-        {
-            triangle = grid.GetTriangle(id);
-            triangleCache[id] = triangle;
-        }
-
-        return triangle;
-    }
-
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -85,10 +73,10 @@ public class GameManager : MonoBehaviour {
             vertices[i] = vertices[i].normalized;
 
         grid = new GeodesicGrid(vertices, GetIcosahedronFaces(), 13400);
-        const float OsmTileMetersAtZoom16 = 611.496f;
+        mapGrid = new MercatorTriangleGrid(500.0);
         netFaceSideUnity =
             grid.FaceEdgeMeters /
-            OsmTileMetersAtZoom16;
+            (float)MercatorProjection.TileMetersAtZoom16;
         osmTileMap = gameObject.AddComponent<OsmTileMap>();
         osmTileMap.Configure(
             zoom: 16,
@@ -118,12 +106,6 @@ public class GameManager : MonoBehaviour {
         playerMarker.transform.position =
             new Vector3(0f, 0f, -1f);
 
-        RenderTriangleMercator(
-            triangle,
-            latitude,
-            longitude,
-            true);
-
         long[] neighbors =
         {
             triangle.NeighborA,
@@ -131,17 +113,27 @@ public class GameManager : MonoBehaviour {
             triangle.NeighborC
         };
 
-        foreach (long id in neighbors)
+        RenderProjectedTriangle(
+            triangle,
+            new Vector2(triangle.A.x, triangle.A.y),
+            new Vector2(triangle.B.x, triangle.B.y),
+            new Vector2(triangle.C.x, triangle.C.y),
+            true);
+
+        for (int i = 0; i < neighbors.Length; i++)
         {
-            if (id < 0)
+            if (neighbors[i] < 0)
                 continue;
 
-            GeoTriangle neighbor = GetCachedTriangle(id);
-
-            RenderTriangleMercator(
-                neighbor,
+            GeoTriangle neighbor = mapGrid.GetTriangle(
+                neighbors[i],
                 latitude,
-                longitude,
+                longitude);
+            RenderProjectedTriangle(
+                neighbor,
+                new Vector2(neighbor.A.x, neighbor.A.y),
+                new Vector2(neighbor.B.x, neighbor.B.y),
+                new Vector2(neighbor.C.x, neighbor.C.y),
                 false);
         }
 
@@ -491,10 +483,11 @@ public class GameManager : MonoBehaviour {
             new Vector3(0f, 0f, -1f);
     }
 
-    private void RenderTriangleMercator(
+    private void RenderProjectedTriangle(
         GeoTriangle triangle,
-        double originLatitude,
-        double originLongitude,
+        Vector2 a,
+        Vector2 b,
+        Vector2 c,
         bool isCurrent)
     {
         if (trianglePrefab == null)
@@ -503,22 +496,6 @@ public class GameManager : MonoBehaviour {
                 "Triangle Prefab has not been assigned!");
             return;
         }
-
-        Vector2 a =
-            ProjectTrianglePoint(
-                triangle.A,
-                originLatitude,
-                originLongitude);
-        Vector2 b =
-            ProjectTrianglePoint(
-                triangle.B,
-                originLatitude,
-                originLongitude);
-        Vector2 c =
-            ProjectTrianglePoint(
-                triangle.C,
-                originLatitude,
-                originLongitude);
 
         if (!IsFinite(a) ||
             !IsFinite(b) ||
@@ -545,23 +522,6 @@ public class GameManager : MonoBehaviour {
 
         renderedTriangles[
             triangle.Id] = obj;
-    }
-
-    private static Vector2 ProjectTrianglePoint(
-        Vector3 direction,
-        double originLatitude,
-        double originLongitude)
-    {
-        MercatorProjection.DirectionToGps(
-            direction,
-            out double latitude,
-            out double longitude);
-
-        return MercatorProjection.Project(
-            latitude,
-            longitude,
-            originLatitude,
-            originLongitude);
     }
 
     private static bool IsFinite(
@@ -592,19 +552,21 @@ public class GameManager : MonoBehaviour {
                 gps.lng);
         }
 
-            long triangleId = grid.FindTriangle(
+            long triangleId = mapGrid.FindTriangle(
                 gps.lat,
                 gps.lng);
 
             if (triangleId < 0)
                 return;
 
-            GeoTriangle triangle = GetCachedTriangle(triangleId);
-
             if (renderedTriangles.Count == 0 ||
                 triangleId != lastRenderedTriangleId)
             {
                 lastRenderedTriangleId = triangleId;
+                GeoTriangle triangle = mapGrid.GetTriangle(
+                    triangleId,
+                    gps.lat,
+                    gps.lng);
                 RenderNeighborhood(
                     triangle,
                     gps.lat,
