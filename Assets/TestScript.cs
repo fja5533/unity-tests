@@ -47,6 +47,18 @@ public class TestScript : MonoBehaviour
             return;
         }
 
+        float headingRadians =
+            GameManager.Instance.PlayerHeadingDegrees *
+            Mathf.Deg2Rad;
+        float forward = north;
+        float right = east;
+        north =
+            forward * Mathf.Cos(headingRadians) -
+            right * Mathf.Sin(headingRadians);
+        east =
+            forward * Mathf.Sin(headingRadians) +
+            right * Mathf.Cos(headingRadians);
+
         float previousLat = lat;
         float previousLng = lng;
 

@@ -121,8 +121,16 @@ public class OsmTileMap : MonoBehaviour
             tileX + "/" +
             tileY + ".png";
 
+        DownloadedTextureParams textureParams =
+            DownloadedTextureParams.Default;
+        textureParams.mipmapChain = true;
+
         using UnityWebRequest request =
-            UnityWebRequestTexture.GetTexture(url);
+            new UnityWebRequest(
+                url,
+                UnityWebRequest.kHttpVerbGET);
+        request.downloadHandler =
+            new DownloadHandlerTexture(textureParams);
         request.SetRequestHeader(
             "User-Agent",
             "Unity-Icosahedron-Grid/1.0");
@@ -149,6 +157,8 @@ public class OsmTileMap : MonoBehaviour
         if (texture == null)
             yield break;
 
+        texture.filterMode = FilterMode.Trilinear;
+        texture.anisoLevel = 16;
         texture.wrapMode = TextureWrapMode.Clamp;
         textureCache[key] = texture;
 
@@ -182,7 +192,7 @@ public class OsmTileMap : MonoBehaviour
 
         GameObject tile =
             new("OSM_" + key);
-        tile.transform.SetParent(transform);
+        tile.transform.SetParent(transform, false);
 
         SpriteRenderer renderer =
             tile.AddComponent<SpriteRenderer>();
@@ -241,13 +251,13 @@ public class OsmTileMap : MonoBehaviour
             float size =
                 UnityUnitsPerOsmTile;
 
-            entry.Value.transform.position =
+            entry.Value.transform.localPosition =
                 new Vector3(
                     (float)(deltaPixelX /
                         TileSizePixels),
                     (float)(deltaPixelY /
                         TileSizePixels),
-                    1f);
+                    0.01f);
 
             entry.Value.transform.localScale =
                 Vector3.one * size;
