@@ -28,14 +28,13 @@ public class GameManager : MonoBehaviour
         }
     }
 
-    public float PlayerHeadingDegrees => playerHeadingDegrees;
-
     public GameObject player;
     public GameObject trianglePrefab;
     public GameObject playerMarker;
 
     private MercatorTriangleGrid mapGrid;
     private OsmTileMap osmTileMap;
+    private Player playerState;
     private Transform mapPlaneRoot;
     private Camera mapCamera;
     private Mesh mapFadeMesh;
@@ -46,7 +45,6 @@ public class GameManager : MonoBehaviour
     private double netOriginLatitude;
     private double netOriginLongitude;
     private bool markerScaleInitialized;
-    private float playerHeadingDegrees;
     private bool isTopDownView;
 
     private void Awake()
@@ -63,6 +61,20 @@ public class GameManager : MonoBehaviour
 
     private void Start()
     {
+        if (player == null)
+        {
+            Debug.LogError("Player GameObject has not been assigned.");
+            return;
+        }
+
+        playerState = player.GetComponent<Player>();
+        if (playerState == null)
+        {
+            Debug.LogError(
+                "The assigned Player GameObject is missing its Player component.");
+            return;
+        }
+
         mapGrid = new MercatorTriangleGrid(500.0);
 
         mapPlaneRoot =
@@ -340,14 +352,18 @@ public class GameManager : MonoBehaviour
 
     private void Update()
     {
+        if (playerState == null)
+            return;
+
         UpdateMapRotation();
         UpdateViewModeToggle();
 
-        TestScript gps = player.GetComponent<TestScript>();
         if (osmTileMap != null)
-            osmTileMap.SetLocation(gps.lat, gps.lng);
+            osmTileMap.SetLocation(playerState.lat, playerState.lng);
 
-        long triangleId = mapGrid.FindTriangle(gps.lat, gps.lng);
+        long triangleId = mapGrid.FindTriangle(
+            playerState.lat,
+            playerState.lng);
         if (triangleId < 0)
             return;
 
@@ -363,16 +379,18 @@ public class GameManager : MonoBehaviour
             lastRenderedCellId = triangleId;
             GeoTriangle triangle = mapGrid.GetTriangle(
                 triangleId,
-                gps.lat,
-                gps.lng);
+                playerState.lat,
+                playerState.lng);
             RenderCurrentCell(
                 triangle,
-                gps.lat,
-                gps.lng);
+                playerState.lat,
+                playerState.lng);
         }
         else
         {
-            ShiftTriangleNet(gps.lat, gps.lng);
+            ShiftTriangleNet(
+                playerState.lat,
+                playerState.lng);
         }
     }
 
@@ -382,11 +400,9 @@ public class GameManager : MonoBehaviour
         if (mouse == null || !mouse.leftButton.isPressed)
             return;
 
-        playerHeadingDegrees = Mathf.Repeat(
-            playerHeadingDegrees +
+        playerState.RotateHeading(
             mouse.delta.ReadValue().x *
-            MouseRotationDegreesPerPixel,
-            360f);
+            MouseRotationDegreesPerPixel);
         UpdateCameraView();
     }
 
@@ -409,7 +425,7 @@ public class GameManager : MonoBehaviour
             return;
 
         float headingRadians =
-            playerHeadingDegrees * Mathf.Deg2Rad;
+            playerState.HeadingDegrees * Mathf.Deg2Rad;
         float tiltRadians =
             (isTopDownView ? 0f : IsometricViewTiltDegrees) *
             Mathf.Deg2Rad;

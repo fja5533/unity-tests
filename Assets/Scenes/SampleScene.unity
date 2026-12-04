@@ -130,7 +130,7 @@ GameObject:
   - component: {fileID: 91215315}
   - component: {fileID: 91215314}
   m_Layer: 0
-  m_Name: TestObject
+  m_Name: Player
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -151,6 +151,7 @@ MonoBehaviour:
   lat: 40.440624
   lng: -79.99589
   movementMeters: 10
+  headingDegrees: 0
   moved: 0
   lastmove: {x: 0, y: 0}
 --- !u!4 &91215315

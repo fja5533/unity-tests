@@ -1,30 +1,40 @@
 
 using UnityEngine;
 
-public class TestScript : MonoBehaviour
+public class Player : MonoBehaviour
 {
     public float lat = 40.440624f;
     public float lng = -79.995888f;
 
     public float movementMeters = 100f;
+    public float headingDegrees;
 
     public bool moved;
     public Vector2 lastmove;
+
+    public float HeadingDegrees => headingDegrees;
 
     private const float EarthRadiusMeters = 6371008.8f;
 
     private void Awake()
     {
-        lat = 0.440624f;
+        lat = 40.440624f;
         lng = -79.995888f;
     }
 
-    void Start()
+    private void Start()
     {
-        gameObject.name = "Mr. Unlimited";
+        gameObject.name = "Player";
     }
 
-    void FixedUpdate()
+    public void RotateHeading(float degrees)
+    {
+        headingDegrees = Mathf.Repeat(
+            headingDegrees + degrees,
+            360f);
+    }
+
+    private void FixedUpdate()
     {
         float north = 0f;
         float east = 0f;
@@ -48,7 +58,7 @@ public class TestScript : MonoBehaviour
         }
 
         float headingRadians =
-            GameManager.Instance.PlayerHeadingDegrees *
+            HeadingDegrees *
             Mathf.Deg2Rad;
         float forward = north;
         float right = east;
